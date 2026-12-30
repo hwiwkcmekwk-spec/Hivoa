@@ -52,15 +52,22 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface as JavaNetworkInterface
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Real system-wide Android VpnService powered by sing-box (io.nekohasekai.libbox) gVisor TUN stack.
- * Supports VLESS (TCP/REALITY/WS/gRPC/HTTPUpgrade), VMess, Trojan, Shadowsocks, Hysteria2, and TUIC.
+ * Real system-wide Android VpnService powered by sing-box 1.12+ (io.nekohasekai.libbox).
+ *
+ * v3.0 Engine Features:
+ * - Single-node & Auto-Failover `urltest` groups (up to 12 fastest nodes)
+ * - Mixed / System / gVisor TUN stacks with MTU up to 9000
+ * - FakeIP DNS (with persistent cache.db) OR DoH (Cloudflare 1.1.1.1)
+ * - Smart .ir Bypass routing & per-app split tunneling
+ * - Automatic safe-mode fallback when checkConfig() rejects an optional feature
+ * - Real in-tunnel URLTest latency probe & live traffic/connections telemetry
+ * - Quick Settings tile toggle persistence
  */
 class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
@@ -71,7 +78,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var commandServer: CommandServer? = null
 
     @Volatile
-    private var commandClient: CommandClient? = null
+    private var statusClient: CommandClient? = null
+
+    @Volatile
+    private var groupClient: CommandClient? = null
 
     @Volatile
     private var tunPfd: ParcelFileDescriptor? = null
@@ -81,6 +91,15 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     @Volatile
     private var currentDisplayName: String = "Hiva Config"
+
+    @Volatile
+    private var currentIsAutoMode: Boolean = false
+
+    @Volatile
+    private var currentEngineLabel: String = ""
+
+    @Volatile
+    private var lastObservedGroupDelayMs: Long = -1L
 
     @Volatile
     private var defaultInterfaceListener: InterfaceUpdateListener? = null
@@ -103,6 +122,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun onCreate() {
         super.onCreate()
+        VpnSettingsStore.load(applicationContext)
         ensureNotificationChannel()
     }
 
@@ -112,14 +132,53 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 stopVpnInternal()
                 return START_NOT_STICKY
             }
+            ACTION_URL_TEST -> {
+                if (VpnStateHolder.telemetry.value.state == VpnConnectionState.CONNECTED) {
+                    runInTunnelUrlTestAsync()
+                } else {
+                    VpnStateHolder.setTunnelLatency(-1L)
+                }
+                return START_STICKY
+            }
+            ACTION_TOGGLE_LAST -> {
+                val state = VpnStateHolder.telemetry.value.state
+                if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
+                    stopVpnInternal()
+                    return START_NOT_STICKY
+                }
+                val saved = loadLastSession(applicationContext)
+                if (saved == null) {
+                    VpnStateHolder.setError("ابتدا یک بار از داخل برنامه متصل شوید.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startFromParams(
+                    configJson = saved.configJson,
+                    fallbackJson = saved.fallbackJson,
+                    configId = saved.configId,
+                    configName = saved.configName,
+                    server = saved.server,
+                    port = saved.port,
+                    flag = saved.flag,
+                    protocol = saved.protocol,
+                    isAutoMode = saved.isAutoMode,
+                    groupSize = saved.groupSize,
+                    engineLabel = saved.engineLabel
+                )
+                return START_STICKY
+            }
             ACTION_START -> {
                 val configJson = intent.getStringExtra(EXTRA_CONFIG_JSON)
+                val fallbackJson = intent.getStringExtra(EXTRA_FALLBACK_JSON)
                 val configId = intent.getStringExtra(EXTRA_CONFIG_ID)
                 val configName = intent.getStringExtra(EXTRA_CONFIG_NAME).orEmpty().ifBlank { "Hiva Config" }
                 val server = intent.getStringExtra(EXTRA_CONFIG_SERVER).orEmpty()
                 val port = intent.getIntExtra(EXTRA_CONFIG_PORT, 0)
                 val flag = intent.getStringExtra(EXTRA_CONFIG_FLAG).orEmpty().ifBlank { "🌐" }
                 val protocol = intent.getStringExtra(EXTRA_CONFIG_PROTOCOL).orEmpty()
+                val isAutoMode = intent.getBooleanExtra(EXTRA_IS_AUTO_MODE, false)
+                val groupSize = intent.getIntExtra(EXTRA_GROUP_SIZE, 1).coerceAtLeast(1)
+                val engineLabel = intent.getStringExtra(EXTRA_ENGINE_LABEL).orEmpty()
 
                 if (configJson.isNullOrBlank()) {
                     VpnStateHolder.setError("پیکربندی VPN دریافت نشد.")
@@ -127,30 +186,36 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     return START_NOT_STICKY
                 }
 
-                isStopping.set(false)
-                currentDisplayName = configName
-                currentConfigJson = configJson
-
-                // Mandatory immediate foreground promotion for Android 8–16
-                startForegroundCompat(
-                    buildNotification(
-                        title = getString(R.string.vpn_notif_title_connecting),
-                        text = "$flag $configName"
+                saveLastSession(
+                    context = applicationContext,
+                    session = LastVpnSession(
+                        configJson = configJson,
+                        fallbackJson = fallbackJson,
+                        configId = configId,
+                        configName = configName,
+                        server = server,
+                        port = port,
+                        flag = flag,
+                        protocol = protocol,
+                        isAutoMode = isAutoMode,
+                        groupSize = groupSize,
+                        engineLabel = engineLabel
                     )
                 )
 
-                VpnStateHolder.setConnectingMeta(
-                    id = configId,
-                    name = configName,
+                startFromParams(
+                    configJson = configJson,
+                    fallbackJson = fallbackJson,
+                    configId = configId,
+                    configName = configName,
                     server = server,
                     port = port,
                     flag = flag,
-                    protocol = protocol
+                    protocol = protocol,
+                    isAutoMode = isAutoMode,
+                    groupSize = groupSize,
+                    engineLabel = engineLabel
                 )
-
-                serviceScope.launch {
-                    startTunnel(configJson)
-                }
                 return START_STICKY
             }
             else -> {
@@ -160,12 +225,58 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
 
-    private fun startTunnel(configJson: String) {
+    private fun startFromParams(
+        configJson: String,
+        fallbackJson: String?,
+        configId: String?,
+        configName: String,
+        server: String,
+        port: Int,
+        flag: String,
+        protocol: String,
+        isAutoMode: Boolean,
+        groupSize: Int,
+        engineLabel: String
+    ) {
+        isStopping.set(false)
+        currentDisplayName = configName
+        currentConfigJson = configJson
+        currentIsAutoMode = isAutoMode
+        currentEngineLabel = engineLabel
+        lastObservedGroupDelayMs = -1L
+
+        // Mandatory immediate foreground promotion for Android 8–16
+        startForegroundCompat(
+            buildNotification(
+                title = getString(R.string.vpn_notif_title_connecting),
+                text = "$flag $configName"
+            )
+        )
+
+        VpnStateHolder.setConnectingMeta(
+            id = configId,
+            name = configName,
+            server = server,
+            port = port,
+            flag = flag,
+            protocol = protocol,
+            isAutoMode = isAutoMode,
+            groupSize = groupSize,
+            engineLabel = engineLabel
+        )
+        HivaQuickTileService.requestUpdate(this)
+
+        serviceScope.launch {
+            startTunnel(primaryJson = configJson, fallbackJson = fallbackJson)
+        }
+    }
+
+    private fun startTunnel(primaryJson: String, fallbackJson: String?) {
         try {
             initializeLibboxOnce(applicationContext)
 
             // Tear down any previous session cleanly before switching servers
-            disconnectCommandClient()
+            disconnectCommandClients()
             closeTunDescriptor()
 
             var server = commandServer
@@ -175,36 +286,57 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 commandServer = server
             }
 
-            // Validate generated sing-box JSON before establishing TUN
+            // Validate generated sing-box JSON; auto-fallback to safe mode if an optional field fails
+            var effectiveJson = primaryJson
+            var effectiveEngineLabel = currentEngineLabel
+
             try {
-                server.checkConfig(configJson)
-            } catch (e: Throwable) {
-                val reason = humanizeError(e)
-                Log.e(TAG, "sing-box checkConfig failed: $reason", e)
-                VpnStateHolder.setError(reason)
-                stopVpnInternal(preserveError = true)
-                return
+                server.checkConfig(primaryJson)
+            } catch (primaryErr: Throwable) {
+                Log.w(TAG, "Primary checkConfig failed, attempting safe fallback: ${primaryErr.message}")
+                if (!fallbackJson.isNullOrBlank()) {
+                    try {
+                        server.checkConfig(fallbackJson)
+                        effectiveJson = fallbackJson
+                        effectiveEngineLabel = "GVISOR · DoH (ایمن)"
+                        currentEngineLabel = effectiveEngineLabel
+                        currentConfigJson = fallbackJson
+                    } catch (fallbackErr: Throwable) {
+                        val reason = humanizeError(fallbackErr)
+                        Log.e(TAG, "Fallback checkConfig also failed: $reason", fallbackErr)
+                        VpnStateHolder.setError(reason)
+                        stopVpnInternal(preserveError = true)
+                        return
+                    }
+                } else {
+                    val reason = humanizeError(primaryErr)
+                    Log.e(TAG, "sing-box checkConfig failed: $reason", primaryErr)
+                    VpnStateHolder.setError(reason)
+                    stopVpnInternal(preserveError = true)
+                    return
+                }
             }
 
             val overrideOptions = OverrideOptions().apply {
                 autoRedirect = false
             }
-            server.startOrReloadService(configJson, overrideOptions)
+            server.startOrReloadService(effectiveJson, overrideOptions)
 
             if (isStopping.get()) {
                 stopVpnInternal()
                 return
             }
 
-            VpnStateHolder.setConnected()
+            VpnStateHolder.setConnected(engineLabel = effectiveEngineLabel.ifBlank { null })
+            HivaQuickTileService.requestUpdate(this)
             updateNotification(
                 title = getString(R.string.vpn_notif_title_connected),
                 text = currentDisplayName,
                 force = true
             )
 
-            // Attach live traffic telemetry client (best effort — never fails the tunnel)
-            attachCommandClientAsync()
+            // Attach live traffic & group delay telemetry clients (best effort)
+            attachCommandClientsAsync()
         } catch (e: Throwable) {
             val reason = humanizeError(e)
             Log.e(TAG, "Failed to start sing-box VPN service: $reason", e)
@@ -213,57 +345,144 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
 
-    private fun attachCommandClientAsync() {
+    private fun attachCommandClientsAsync() {
         serviceScope.launch {
             delay(350)
             if (isStopping.get()) return@launch
-            try {
-                val options = CommandClientOptions().apply {
-                    addCommand(Libbox.CommandStatus)
-                    statusInterval = 1_000_000_000L // 1 second in nanoseconds
-                }
-                val handler = object : CommandClientHandler {
-                    override fun clearLogs() {}
-                    override fun connected() {}
-                    override fun disconnected(message: String?) {}
-                    override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
-                    override fun setDefaultLogLevel(level: Int) {}
-                    override fun updateClashMode(newMode: String?) {}
-                    override fun writeConnectionEvents(events: ConnectionEvents?) {}
-                    override fun writeGroups(groups: OutboundGroupIterator?) {}
-                    override fun writeLogs(messageList: LogIterator?) {}
-                    override fun writeServiceStatus(message: ServiceStatusMessage?) {}
-                    override fun writeStatus(message: StatusMessage?) {
-                        if (message == null || isStopping.get()) return
-                        VpnStateHolder.updateTraffic(
-                            uplinkBps = message.uplink,
-                            downlinkBps = message.downlink,
-                            uplinkTotal = message.uplinkTotal,
-                            downlinkTotal = message.downlinkTotal
-                        )
-                        val rateText = "↓ ${VpnStateHolder.formatRate(message.downlink)}  •  ↑ ${VpnStateHolder.formatRate(message.uplink)}"
-                        updateNotification(
-                            title = "$currentDisplayName • متصل",
-                            text = rateText,
-                            force = false
-                        )
-                    }
-                }
-                val client = Libbox.newCommandClient(handler, options)
-                client.connect()
-                commandClient = client
-            } catch (e: Throwable) {
-                Log.w(TAG, "CommandClient telemetry unavailable: ${e.message}")
+            attachStatusClient()
+            attachGroupClient()
+            // Run an initial real delay probe once tunnel settles
+            delay(700)
+            if (!isStopping.get() && VpnStateHolder.telemetry.value.state == VpnConnectionState.CONNECTED) {
+                runInTunnelUrlTestInternal()
             }
         }
     }
 
-    private fun disconnectCommandClient() {
-        val client = commandClient
-        commandClient = null
+    private fun attachStatusClient() {
         try {
-            client?.disconnect()
-        } catch (_: Throwable) {}
+            val options = CommandClientOptions().apply {
+                addCommand(Libbox.CommandStatus)
+                statusInterval = 1_000_000_000L // 1 second in nanoseconds
+            }
+            val handler = object : CommandClientHandler {
+                override fun clearLogs() {}
+                override fun connected() {}
+                override fun disconnected(message: String?) {}
+                override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
+                override fun setDefaultLogLevel(level: Int) {}
+                override fun updateClashMode(newMode: String?) {}
+                override fun writeConnectionEvents(events: ConnectionEvents?) {}
+                override fun writeGroups(groups: OutboundGroupIterator?) {}
+                override fun writeLogs(messageList: LogIterator?) {}
+                override fun writeServiceStatus(message: ServiceStatusMessage?) {}
+                override fun writeStatus(message: StatusMessage?) {
+                    if (message == null || isStopping.get()) return
+                    VpnStateHolder.updateTraffic(
+                        uplinkBps = message.uplink,
+                        downlinkBps = message.downlink,
+                        uplinkTotal = message.uplinkTotal,
+                        downlinkTotal = message.downlinkTotal,
+                        connectionsOut = message.connectionsOut
+                    )
+                    val rateText = "↓ ${VpnStateHolder.formatRate(message.downlink)}  •  ↑ ${VpnStateHolder.formatRate(message.uplink)}"
+                    updateNotification(
+                        title = "$currentDisplayName • متصل",
+                        text = rateText,
+                        force = false
+                    )
+                }
+            }
+            val client = Libbox.newCommandClient(handler, options)
+            client.connect()
+            statusClient = client
+        } catch (e: Throwable) {
+            Log.w(TAG, "CommandClient status telemetry unavailable: ${e.message}")
+        }
+    }
+
+    private fun attachGroupClient() {
+        try {
+            val options = CommandClientOptions().apply {
+                addCommand(Libbox.CommandGroup)
+            }
+            val handler = object : CommandClientHandler {
+                override fun clearLogs() {}
+                override fun connected() {}
+                override fun disconnected(message: String?) {}
+                override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
+                override fun setDefaultLogLevel(level: Int) {}
+                override fun updateClashMode(newMode: String?) {}
+                override fun writeConnectionEvents(events: ConnectionEvents?) {}
+                override fun writeLogs(messageList: LogIterator?) {}
+                override fun writeServiceStatus(message: ServiceStatusMessage?) {}
+                override fun writeStatus(message: StatusMessage?) {}
+                override fun writeGroups(groups: OutboundGroupIterator?) {
+                    if (groups == null || isStopping.get()) return
+                    var bestDelay = Int.MAX_VALUE
+                    while (groups.hasNext()) {
+                        val group = groups.next() ?: continue
+                        val items = group.items
+                        while (items != null && items.hasNext()) {
+                            val item = items.next() ?: continue
+                            val delayMs = item.urlTestDelay
+                            if (delayMs in 1..15000 && delayMs < bestDelay) {
+                                bestDelay = delayMs
+                            }
+                        }
+                    }
+                    if (bestDelay != Int.MAX_VALUE) {
+                        lastObservedGroupDelayMs = bestDelay.toLong()
+                        VpnStateHolder.setTunnelLatency(bestDelay.toLong())
+                    }
+                }
+            }
+            val client = Libbox.newCommandClient(handler, options)
+            client.connect()
+            groupClient = client
+        } catch (e: Throwable) {
+            Log.w(TAG, "CommandClient group telemetry unavailable: ${e.message}")
+        }
+    }
+
+    private fun runInTunnelUrlTestAsync() {
+        serviceScope.launch {
+            runInTunnelUrlTestInternal()
+        }
+    }
+
+    private fun runInTunnelUrlTestInternal() {
+        VpnStateHolder.setTestingTunnel(true)
+        val beforeDelay = lastObservedGroupDelayMs
+        val targetTag = if (currentIsAutoMode) SingBoxConfigBuilder.OUTBOUND_AUTO_TAG else SingBoxConfigBuilder.OUTBOUND_PROXY_TAG
+        try {
+            val client = groupClient ?: statusClient ?: Libbox.newStandaloneCommandClient()
+            val startNs = System.nanoTime()
+            client.urlTest(targetTag)
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            // Prefer real delay reported by sing-box group listener if updated
+            val reported = if (lastObservedGroupDelayMs > 0L && lastObservedGroupDelayMs != beforeDelay) {
+                lastObservedGroupDelayMs
+            } else if (lastObservedGroupDelayMs > 0L && currentIsAutoMode) {
+                lastObservedGroupDelayMs
+            } else {
+                elapsedMs
+            }
+            VpnStateHolder.setTunnelLatency(reported)
+        } catch (e: Throwable) {
+            Log.w(TAG, "In-tunnel urlTest failed: ${e.message}")
+            VpnStateHolder.setTunnelLatency(if (lastObservedGroupDelayMs > 0L) lastObservedGroupDelayMs else -1L)
+        }
+    }
+
+    private fun disconnectCommandClients() {
+        val sc = statusClient
+        statusClient = null
+        try { sc?.disconnect() } catch (_: Throwable) {}
+
+        val gc = groupClient
+        groupClient = null
+        try { gc?.disconnect() } catch (_: Throwable) {}
     }
 
     private fun closeTunDescriptor() {
@@ -282,7 +501,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         serviceScope.launch {
             try {
-                disconnectCommandClient()
+                disconnectCommandClients()
                 closeDefaultInterfaceMonitor(defaultInterfaceListener)
                 try {
                     commandServer?.closeService()
@@ -296,6 +515,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 if (!preserveError) {
                     VpnStateHolder.setDisconnected()
                 }
+                HivaQuickTileService.requestUpdate(this@HivaVpnService)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -316,7 +536,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun onDestroy() {
         if (!isStopping.get()) {
-            disconnectCommandClient()
+            disconnectCommandClients()
             closeDefaultInterfaceMonitor(defaultInterfaceListener)
             try {
                 commandServer?.closeService()
@@ -329,6 +549,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             if (VpnStateHolder.telemetry.value.state != VpnConnectionState.ERROR) {
                 VpnStateHolder.setDisconnected()
             }
+            HivaQuickTileService.requestUpdate(this)
         }
         serviceScope.cancel()
         super.onDestroy()
@@ -345,9 +566,12 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun openTun(options: TunOptions): Int {
+        val settings = VpnSettingsStore.settings.value
+        val mtu = options.mtu.takeIf { it in 1280..9000 } ?: settings.effectiveMtu
+
         val builder = Builder()
             .setSession("Hiva Config")
-            .setMtu(options.mtu.takeIf { it in 1280..9000 } ?: 1400)
+            .setMtu(mtu)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -362,7 +586,9 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val inet6Addr = options.inet6Address
         while (inet6Addr != null && inet6Addr.hasNext()) {
             val prefix = inet6Addr.next()
-            builder.addAddress(prefix.address(), prefix.prefix())
+            try {
+                builder.addAddress(prefix.address(), prefix.prefix())
+            } catch (_: Throwable) {}
         }
 
         if (options.autoRoute) {
@@ -390,6 +616,17 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         try {
             builder.addDisallowedApplication(packageName)
         } catch (_: Throwable) {}
+
+        // Apply user-configured split-tunneling excluded apps (curated presets, Play-compliant)
+        for (pkg in settings.excludedPackages) {
+            if (pkg.isNotBlank() && pkg != packageName) {
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: Throwable) {
+                    // App not installed — ignore safely
+                }
+            }
+        }
 
         val excludePackages = options.excludePackage
         while (excludePackages != null && excludePackages.hasNext()) {
@@ -531,8 +768,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
 
             val isExpensive = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-            val isConstrained = false
-            listener.updateDefaultInterface(ifaceName, index, isExpensive, isConstrained)
+            listener.updateDefaultInterface(ifaceName, index, isExpensive, false)
         } catch (_: Throwable) {}
     }
 
@@ -563,13 +799,12 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 }
                 if (addrs.isEmpty()) continue
 
-                val flags = buildInterfaceFlags(ni)
                 val libNi = LibboxNetworkInterface().apply {
                     index = ni.index
                     mtu = runCatching { ni.mtu }.getOrDefault(1500)
                     name = ni.name
                     addresses = listToStringIterator(addrs)
-                    this.flags = flags
+                    flags = buildInterfaceFlags(ni)
                     type = when {
                         activeLp?.interfaceName == ni.name && activeCaps != null -> {
                             when {
@@ -792,21 +1027,42 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
 
+    private data class LastVpnSession(
+        val configJson: String,
+        val fallbackJson: String?,
+        val configId: String?,
+        val configName: String,
+        val server: String,
+        val port: Int,
+        val flag: String,
+        val protocol: String,
+        val isAutoMode: Boolean,
+        val groupSize: Int,
+        val engineLabel: String
+    )
+
     companion object {
         private const val TAG = "HivaVpnService"
         private const val NOTIFICATION_CHANNEL_ID = "hiva_vpn_channel"
         private const val NOTIFICATION_ID = 2027
+        private const val PREFS_LAST_SESSION = "hiva_vpn_last_session"
 
         const val ACTION_START = "com.example.vpn.ACTION_START"
         const val ACTION_STOP = "com.example.vpn.ACTION_STOP"
+        const val ACTION_URL_TEST = "com.example.vpn.ACTION_URL_TEST"
+        const val ACTION_TOGGLE_LAST = "com.example.vpn.ACTION_TOGGLE_LAST"
 
         private const val EXTRA_CONFIG_JSON = "extra_config_json"
+        private const val EXTRA_FALLBACK_JSON = "extra_fallback_json"
         private const val EXTRA_CONFIG_ID = "extra_config_id"
         private const val EXTRA_CONFIG_NAME = "extra_config_name"
         private const val EXTRA_CONFIG_SERVER = "extra_config_server"
         private const val EXTRA_CONFIG_PORT = "extra_config_port"
         private const val EXTRA_CONFIG_FLAG = "extra_config_flag"
         private const val EXTRA_CONFIG_PROTOCOL = "extra_config_protocol"
+        private const val EXTRA_IS_AUTO_MODE = "extra_is_auto_mode"
+        private const val EXTRA_GROUP_SIZE = "extra_group_size"
+        private const val EXTRA_ENGINE_LABEL = "extra_engine_label"
 
         private val libboxInitialized = AtomicBoolean(false)
 
@@ -833,13 +1089,63 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
         }
 
+        private fun saveLastSession(context: Context, session: LastVpnSession) {
+            runCatching {
+                context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(EXTRA_CONFIG_JSON, session.configJson)
+                    .putString(EXTRA_FALLBACK_JSON, session.fallbackJson)
+                    .putString(EXTRA_CONFIG_ID, session.configId)
+                    .putString(EXTRA_CONFIG_NAME, session.configName)
+                    .putString(EXTRA_CONFIG_SERVER, session.server)
+                    .putInt(EXTRA_CONFIG_PORT, session.port)
+                    .putString(EXTRA_CONFIG_FLAG, session.flag)
+                    .putString(EXTRA_CONFIG_PROTOCOL, session.protocol)
+                    .putBoolean(EXTRA_IS_AUTO_MODE, session.isAutoMode)
+                    .putInt(EXTRA_GROUP_SIZE, session.groupSize)
+                    .putString(EXTRA_ENGINE_LABEL, session.engineLabel)
+                    .apply()
+            }
+        }
+
+        private fun loadLastSession(context: Context): LastVpnSession? {
+            return runCatching {
+                val prefs = context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                val json = prefs.getString(EXTRA_CONFIG_JSON, null) ?: return null
+                LastVpnSession(
+                    configJson = json,
+                    fallbackJson = prefs.getString(EXTRA_FALLBACK_JSON, null),
+                    configId = prefs.getString(EXTRA_CONFIG_ID, null),
+                    configName = prefs.getString(EXTRA_CONFIG_NAME, "Hiva Config") ?: "Hiva Config",
+                    server = prefs.getString(EXTRA_CONFIG_SERVER, "") ?: "",
+                    port = prefs.getInt(EXTRA_CONFIG_PORT, 0),
+                    flag = prefs.getString(EXTRA_CONFIG_FLAG, "🌐") ?: "🌐",
+                    protocol = prefs.getString(EXTRA_CONFIG_PROTOCOL, "") ?: "",
+                    isAutoMode = prefs.getBoolean(EXTRA_IS_AUTO_MODE, false),
+                    groupSize = prefs.getInt(EXTRA_GROUP_SIZE, 1).coerceAtLeast(1),
+                    engineLabel = prefs.getString(EXTRA_ENGINE_LABEL, "") ?: ""
+                )
+            }.getOrNull()
+        }
+
+        fun hasSavedSession(context: Context): Boolean {
+            return runCatching {
+                !context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                    .getString(EXTRA_CONFIG_JSON, null)
+                    .isNullOrBlank()
+            }.getOrDefault(false)
+        }
+
         /**
-         * Builds the sing-box JSON and launches [HivaVpnService] in the foreground.
-         * Returns null on success or a Persian error string if the config cannot be converted.
+         * Launches single-node VPN connection with current [VpnSettings] and automatic safe fallback.
          */
-        fun start(context: Context, config: ProxyConfig): String? {
+        fun start(
+            context: Context,
+            config: ProxyConfig,
+            settings: VpnSettings = VpnSettingsStore.settings.value
+        ): String? {
             val configJson = try {
-                SingBoxConfigBuilder.buildConfigJson(config, includeTun = true)
+                SingBoxConfigBuilder.buildConfigJson(config, includeTun = true, settings = settings)
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "کانفیگ نامعتبر است."
                 VpnStateHolder.setError(msg)
@@ -850,17 +1156,125 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 return msg
             }
 
-            VpnStateHolder.setConnecting(config)
+            val fallbackJson = runCatching {
+                SingBoxConfigBuilder.buildConfigJson(
+                    config = config,
+                    includeTun = true,
+                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings)
+                )
+            }.getOrNull()
 
+            val engineLabel = settings.engineSummary
+            VpnStateHolder.setConnecting(
+                config = config,
+                isAutoMode = false,
+                groupSize = 1,
+                engineLabel = engineLabel
+            )
+
+            return dispatchStartIntent(
+                context = context,
+                configJson = configJson,
+                fallbackJson = fallbackJson,
+                configId = config.id,
+                configName = config.displayTitle,
+                server = config.server,
+                port = config.port,
+                flag = config.flagEmoji.ifBlank { "🌐" },
+                protocol = config.protocol.label,
+                isAutoMode = false,
+                groupSize = 1,
+                engineLabel = engineLabel
+            )
+        }
+
+        /**
+         * Launches an intelligent `urltest` auto-failover group across up to 12 fastest valid nodes.
+         */
+        fun startAuto(
+            context: Context,
+            candidates: List<ProxyConfig>,
+            settings: VpnSettings = VpnSettingsStore.settings.value
+        ): String? {
+            val (configJson, groupSize) = try {
+                SingBoxConfigBuilder.buildAutoGroupConfigJson(
+                    candidates = candidates,
+                    includeTun = true,
+                    settings = settings
+                )
+            } catch (e: IllegalArgumentException) {
+                val msg = e.message ?: "سرور مناسبی برای اتصال هوشمند یافت نشد."
+                VpnStateHolder.setError(msg)
+                return msg
+            } catch (e: Throwable) {
+                val msg = "خطا در ساخت گروه هوشمند: ${e.message?.take(80) ?: "unknown"}"
+                VpnStateHolder.setError(msg)
+                return msg
+            }
+
+            val fallbackJson = runCatching {
+                SingBoxConfigBuilder.buildAutoGroupConfigJson(
+                    candidates = candidates,
+                    includeTun = true,
+                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings)
+                ).first
+            }.getOrNull()
+
+            val lead = candidates.firstOrNull() ?: return "لیست سرورها خالی است."
+            val isRealGroup = groupSize > 1
+            val engineLabel = settings.engineSummary
+            val displayName = if (isRealGroup) "اتصال هوشمند ($groupSize سرور)" else lead.displayTitle
+
+            VpnStateHolder.setConnecting(
+                config = lead,
+                isAutoMode = isRealGroup,
+                groupSize = groupSize,
+                engineLabel = engineLabel
+            )
+
+            return dispatchStartIntent(
+                context = context,
+                configJson = configJson,
+                fallbackJson = fallbackJson,
+                configId = lead.id,
+                configName = displayName,
+                server = lead.server,
+                port = lead.port,
+                flag = if (isRealGroup) "⚡" else lead.flagEmoji.ifBlank { "🌐" },
+                protocol = if (isRealGroup) "AUTO · URLTEST" else lead.protocol.label,
+                isAutoMode = isRealGroup,
+                groupSize = groupSize,
+                engineLabel = engineLabel
+            )
+        }
+
+        private fun dispatchStartIntent(
+            context: Context,
+            configJson: String,
+            fallbackJson: String?,
+            configId: String?,
+            configName: String,
+            server: String,
+            port: Int,
+            flag: String,
+            protocol: String,
+            isAutoMode: Boolean,
+            groupSize: Int,
+            engineLabel: String
+        ): String? {
             val intent = Intent(context, HivaVpnService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CONFIG_JSON, configJson)
-                putExtra(EXTRA_CONFIG_ID, config.id)
-                putExtra(EXTRA_CONFIG_NAME, config.displayTitle)
-                putExtra(EXTRA_CONFIG_SERVER, config.server)
-                putExtra(EXTRA_CONFIG_PORT, config.port)
-                putExtra(EXTRA_CONFIG_FLAG, config.flagEmoji.ifBlank { "🌐" })
-                putExtra(EXTRA_CONFIG_PROTOCOL, config.protocol.label)
+                if (!fallbackJson.isNullOrBlank()) putExtra(EXTRA_FALLBACK_JSON, fallbackJson)
+                putExtra(EXTRA_CONFIG_ID, configId)
+                putExtra(EXTRA_CONFIG_NAME, configName)
+                putExtra(EXTRA_CONFIG_SERVER, server)
+                putExtra(EXTRA_CONFIG_PORT, port)
+                putExtra(EXTRA_CONFIG_FLAG, flag)
+                putExtra(EXTRA_CONFIG_PROTOCOL, protocol)
+                putExtra(EXTRA_IS_AUTO_MODE, isAutoMode)
+                putExtra(EXTRA_GROUP_SIZE, groupSize)
+                putExtra(EXTRA_ENGINE_LABEL, engineLabel)
             }
 
             return try {
@@ -874,6 +1288,39 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 val msg = "امکان شروع سرویس VPN وجود ندارد: ${e.message?.take(80) ?: ""}"
                 VpnStateHolder.setError(msg)
                 msg
+            }
+        }
+
+        fun requestUrlTest(context: Context) {
+            val intent = Intent(context, HivaVpnService::class.java).apply {
+                action = ACTION_URL_TEST
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {
+                VpnStateHolder.setTestingTunnel(false)
+            }
+        }
+
+        fun toggleLast(context: Context): Boolean {
+            val state = VpnStateHolder.telemetry.value.state
+            if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
+                stop(context)
+                return true
+            }
+            if (!hasSavedSession(context)) return false
+            val intent = Intent(context, HivaVpnService::class.java).apply {
+                action = ACTION_TOGGLE_LAST
+            }
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (_: Throwable) {
+                false
             }
         }
 

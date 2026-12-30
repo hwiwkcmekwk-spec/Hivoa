@@ -15,6 +15,8 @@ enum class VpnConnectionState {
     ERROR
 }
 
+private const val MAX_WAVE_SAMPLES = 30
+
 data class VpnTelemetry(
     val state: VpnConnectionState = VpnConnectionState.DISCONNECTED,
     val activeConfig: ProxyConfig? = null,
@@ -24,11 +26,21 @@ data class VpnTelemetry(
     val activePort: Int = 0,
     val activeFlag: String = "🌐",
     val activeProtocol: String = "",
+    val isAutoMode: Boolean = false,
+    val activeGroupSize: Int = 1,
+    val activeEngineLabel: String = "",
     val connectedSinceMs: Long = 0L,
     val uplinkBytesPerSec: Long = 0L,
     val downlinkBytesPerSec: Long = 0L,
+    val peakDownlinkBps: Long = 0L,
+    val peakUplinkBps: Long = 0L,
     val uplinkTotalBytes: Long = 0L,
     val downlinkTotalBytes: Long = 0L,
+    val connectionsCount: Int = 0,
+    val tunnelLatencyMs: Long = -1L,
+    val isTestingTunnel: Boolean = false,
+    val downlinkHistory: List<Long> = emptyList(),
+    val uplinkHistory: List<Long> = emptyList(),
     val errorMessage: String? = null
 ) {
     val isActive: Boolean
@@ -39,16 +51,24 @@ object VpnStateHolder {
     private val _telemetry = MutableStateFlow(VpnTelemetry())
     val telemetry: StateFlow<VpnTelemetry> = _telemetry.asStateFlow()
 
-    fun setConnecting(config: ProxyConfig) {
+    fun setConnecting(
+        config: ProxyConfig,
+        isAutoMode: Boolean = false,
+        groupSize: Int = 1,
+        engineLabel: String = ""
+    ) {
         _telemetry.value = VpnTelemetry(
             state = VpnConnectionState.CONNECTING,
             activeConfig = config,
             activeConfigId = config.id,
-            activeName = config.displayTitle,
+            activeName = if (isAutoMode) "اتصال هوشمند ($groupSize سرور)" else config.displayTitle,
             activeServer = config.server,
             activePort = config.port,
-            activeFlag = config.flagEmoji.ifBlank { "🌐" },
-            activeProtocol = config.protocol.label,
+            activeFlag = if (isAutoMode) "⚡" else config.flagEmoji.ifBlank { "🌐" },
+            activeProtocol = if (isAutoMode) "AUTO · URLTEST" else config.protocol.label,
+            isAutoMode = isAutoMode,
+            activeGroupSize = groupSize.coerceAtLeast(1),
+            activeEngineLabel = engineLabel,
             connectedSinceMs = 0L,
             errorMessage = null
         )
@@ -60,7 +80,10 @@ object VpnStateHolder {
         server: String,
         port: Int,
         flag: String,
-        protocol: String
+        protocol: String,
+        isAutoMode: Boolean = false,
+        groupSize: Int = 1,
+        engineLabel: String = ""
     ) {
         _telemetry.update { current ->
             current.copy(
@@ -71,15 +94,19 @@ object VpnStateHolder {
                 activePort = if (port > 0) port else current.activePort,
                 activeFlag = flag.ifBlank { current.activeFlag },
                 activeProtocol = protocol.ifBlank { current.activeProtocol },
+                isAutoMode = isAutoMode,
+                activeGroupSize = groupSize.coerceAtLeast(1),
+                activeEngineLabel = engineLabel.ifBlank { current.activeEngineLabel },
                 errorMessage = null
             )
         }
     }
 
-    fun setConnected() {
+    fun setConnected(engineLabel: String? = null) {
         _telemetry.update { current ->
             current.copy(
                 state = VpnConnectionState.CONNECTED,
+                activeEngineLabel = engineLabel ?: current.activeEngineLabel,
                 connectedSinceMs = if (current.connectedSinceMs > 0L) current.connectedSinceMs else System.currentTimeMillis(),
                 errorMessage = null
             )
@@ -90,17 +117,35 @@ object VpnStateHolder {
         uplinkBps: Long,
         downlinkBps: Long,
         uplinkTotal: Long,
-        downlinkTotal: Long
+        downlinkTotal: Long,
+        connectionsOut: Int = 0
     ) {
         _telemetry.update { current ->
             if (current.state != VpnConnectionState.CONNECTED) return@update current
+            val up = uplinkBps.coerceAtLeast(0L)
+            val down = downlinkBps.coerceAtLeast(0L)
+            val nextDownHist = (current.downlinkHistory + down).takeLast(MAX_WAVE_SAMPLES)
+            val nextUpHist = (current.uplinkHistory + up).takeLast(MAX_WAVE_SAMPLES)
             current.copy(
-                uplinkBytesPerSec = uplinkBps.coerceAtLeast(0L),
-                downlinkBytesPerSec = downlinkBps.coerceAtLeast(0L),
+                uplinkBytesPerSec = up,
+                downlinkBytesPerSec = down,
+                peakDownlinkBps = maxOf(current.peakDownlinkBps, down),
+                peakUplinkBps = maxOf(current.peakUplinkBps, up),
                 uplinkTotalBytes = uplinkTotal.coerceAtLeast(0L),
-                downlinkTotalBytes = downlinkTotal.coerceAtLeast(0L)
+                downlinkTotalBytes = downlinkTotal.coerceAtLeast(0L),
+                connectionsCount = connectionsOut.coerceAtLeast(0),
+                downlinkHistory = nextDownHist,
+                uplinkHistory = nextUpHist
             )
         }
+    }
+
+    fun setTestingTunnel(testing: Boolean) {
+        _telemetry.update { it.copy(isTestingTunnel = testing) }
+    }
+
+    fun setTunnelLatency(ms: Long) {
+        _telemetry.update { it.copy(tunnelLatencyMs = ms, isTestingTunnel = false) }
     }
 
     fun setDisconnecting() {
@@ -108,7 +153,8 @@ object VpnStateHolder {
             current.copy(
                 state = VpnConnectionState.DISCONNECTING,
                 uplinkBytesPerSec = 0L,
-                downlinkBytesPerSec = 0L
+                downlinkBytesPerSec = 0L,
+                isTestingTunnel = false
             )
         }
     }
@@ -124,6 +170,7 @@ object VpnStateHolder {
                 connectedSinceMs = 0L,
                 uplinkBytesPerSec = 0L,
                 downlinkBytesPerSec = 0L,
+                isTestingTunnel = false,
                 errorMessage = message
             )
         }

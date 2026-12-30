@@ -8,7 +8,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -58,6 +58,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.GeminiStatus
 import com.example.model.ProxyConfig
@@ -78,6 +80,7 @@ import com.example.ui.components.AppTopBar
 import com.example.ui.components.ConfigDetailSheetOverlay
 import com.example.ui.components.NetworkAuraState
 import com.example.ui.components.PingHistoryTracker
+import com.example.ui.components.VpnSettingsSheetOverlay
 import com.example.ui.components.agslLiquidGlass
 import com.example.ui.components.liquidSpringScale
 import com.example.ui.components.rememberLuxuryHaptics
@@ -85,20 +88,32 @@ import com.example.ui.screens.CommunityProfileScreen
 import com.example.ui.screens.ConfigsScreen
 import com.example.ui.screens.ExtractorScreen
 import com.example.ui.screens.NetworkDiagnosticScreen
+import com.example.ui.screens.VpnHomeScreen
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.DnsMode
 import com.example.vpn.HivaVpnService
+import com.example.vpn.RoutingMode
+import com.example.vpn.TunStackMode
 import com.example.vpn.VpnConnectionState
+import com.example.vpn.VpnSettings
+import com.example.vpn.VpnSettingsStore
 import com.example.vpn.VpnStateHolder
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 
 enum class AppTab(val title: String) {
-    CONFIGS("کانفیگ‌ها"),
+    HOME("اتصال"),
+    CONFIGS("سرورها"),
     EXTRACTOR("استخراج"),
-    DIAGNOSTICS("تست شبکه"),
+    DIAGNOSTICS("تست"),
     COMMUNITY("پروفایل")
+}
+
+private sealed interface PendingVpnRequest {
+    data class Single(val config: ProxyConfig) : PendingVpnRequest
+    data class Auto(val candidates: List<ProxyConfig>) : PendingVpnRequest
 }
 
 @Composable
@@ -108,12 +123,14 @@ fun MainAppContent(
     val context = LocalContext.current
     val haptics = rememberLuxuryHaptics()
     val paletteColors = HivaTheme.colors
-    var currentTab by remember { mutableStateOf(AppTab.CONFIGS) }
+    var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var selectedDetailConfigId by remember { mutableStateOf<String?>(null) }
+    var showVpnSettings by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(context) {
         viewModel.attachContext(context)
+        VpnSettingsStore.load(context)
     }
 
     val configs by viewModel.configs.collectAsState()
@@ -124,45 +141,60 @@ fun MainAppContent(
     val statusMessage by viewModel.statusMessage.collectAsState()
     val myIpInfo by viewModel.myIpInfo.collectAsState()
     val vpnTelemetry by VpnStateHolder.telemetry.collectAsState()
+    val vpnSettings by VpnSettingsStore.settings.collectAsState()
     val uiScope = rememberCoroutineScope()
 
     var selectedVpnConfigId by remember { mutableStateOf<String?>(null) }
-    var pendingVpnConfig by remember { mutableStateOf<ProxyConfig?>(null) }
+    var pendingRequest by remember { mutableStateOf<PendingVpnRequest?>(null) }
 
-    fun launchVpnServiceNow(config: ProxyConfig) {
-        val err = HivaVpnService.start(context, config)
+    fun buildAutoCandidates(): List<ProxyConfig> {
+        val aliveSorted = configs
+            .filter { it.isAlive && it.pingMs > 0 }
+            .sortedBy { it.pingMs }
+        return if (aliveSorted.isNotEmpty()) aliveSorted else configs
+    }
+
+    fun launchPendingNow(req: PendingVpnRequest) {
+        val currentSettings = VpnSettingsStore.settings.value
+        val err = when (req) {
+            is PendingVpnRequest.Single -> {
+                selectedVpnConfigId = req.config.id
+                HivaVpnService.start(context, req.config, currentSettings)
+            }
+            is PendingVpnRequest.Auto -> {
+                HivaVpnService.startAuto(context, req.candidates, currentSettings)
+            }
+        }
         if (err != null) {
             uiScope.launch { snackbarHostState.showSnackbar(err) }
-        } else {
-            selectedVpnConfigId = config.id
         }
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        val pending = pendingVpnConfig
-        pendingVpnConfig = null
+        val pending = pendingRequest
+        pendingRequest = null
         if (pending != null) {
-            launchVpnServiceNow(pending)
+            launchPendingNow(pending)
         }
     }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val pending = pendingVpnConfig
+        val pending = pendingRequest
         if (result.resultCode == Activity.RESULT_OK && pending != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                pendingVpnConfig = null
-                launchVpnServiceNow(pending)
+                pendingRequest = null
+                launchPendingNow(pending)
             }
         } else {
-            pendingVpnConfig = null
+            pendingRequest = null
             if (result.resultCode != Activity.RESULT_OK) {
                 uiScope.launch {
                     snackbarHostState.showSnackbar("اجازه ساخت VPN توسط سیستم لغو شد.")
@@ -171,40 +203,90 @@ fun MainAppContent(
         }
     }
 
-    fun requestVpnConnect(config: ProxyConfig) {
-        selectedVpnConfigId = config.id
+    fun dispatchVpnRequest(req: PendingVpnRequest) {
         val prepareIntent = VpnService.prepare(context)
         if (prepareIntent != null) {
-            pendingVpnConfig = config
+            pendingRequest = req
             vpnPermissionLauncher.launch(prepareIntent)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            pendingVpnConfig = config
+            pendingRequest = req
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            launchVpnServiceNow(config)
+            launchPendingNow(req)
         }
+    }
+
+    fun requestVpnConnect(config: ProxyConfig) {
+        selectedVpnConfigId = config.id
+        VpnSettingsStore.update(context) { it.copy(autoBestMode = false) }
+        dispatchVpnRequest(PendingVpnRequest.Single(config))
+    }
+
+    fun requestSmartConnect() {
+        val candidates = buildAutoCandidates()
+        if (candidates.isEmpty()) {
+            uiScope.launch {
+                snackbarHostState.showSnackbar("در حال دریافت کانفیگ‌های تازه از ۸ منبع...")
+            }
+            viewModel.extractAllSourcesSmart()
+            return
+        }
+        dispatchVpnRequest(PendingVpnRequest.Auto(candidates))
     }
 
     fun toggleVpnForConfig(config: ProxyConfig) {
         val isSameActive = vpnTelemetry.activeConfigId == config.id &&
+            !vpnTelemetry.isAutoMode &&
             (vpnTelemetry.state == VpnConnectionState.CONNECTED || vpnTelemetry.state == VpnConnectionState.CONNECTING)
         if (isSameActive) {
             HivaVpnService.stop(context)
         } else {
             requestVpnConnect(config)
+            currentTab = AppTab.HOME
         }
     }
 
     val selectedVpnConfig: ProxyConfig? = remember(configs, selectedVpnConfigId, vpnTelemetry.activeConfigId) {
-        val preferredId = vpnTelemetry.activeConfigId ?: selectedVpnConfigId
+        val preferredId = selectedVpnConfigId ?: vpnTelemetry.activeConfigId
         preferredId?.let { id -> configs.firstOrNull { it.id == id } }
             ?: configs.filter { it.isAlive && it.pingMs > 0 }.minByOrNull { it.pingMs }
             ?: configs.firstOrNull()
     }
 
-    // Pure UI-side ping history observer for inline sparklines (never mutates repository!)
+    fun handlePrimaryPowerClick() {
+        if (vpnTelemetry.state == VpnConnectionState.CONNECTED ||
+            vpnTelemetry.state == VpnConnectionState.CONNECTING
+        ) {
+            HivaVpnService.stop(context)
+            return
+        }
+        if (configs.isEmpty()) {
+            requestSmartConnect()
+            return
+        }
+        if (vpnSettings.autoBestMode) {
+            requestSmartConnect()
+        } else {
+            val target = selectedVpnConfig
+            if (target != null) {
+                requestVpnConnect(target)
+            } else {
+                requestSmartConnect()
+            }
+        }
+    }
+
+    // Auto-refresh real exit IP shortly after tunnel connects
+    LaunchedEffect(vpnTelemetry.state) {
+        if (vpnTelemetry.state == VpnConnectionState.CONNECTED) {
+            delay(2200L)
+            viewModel.fetchMyIp()
+        }
+    }
+
+    // Pure UI-side ping history observer for inline sparklines
     LaunchedEffect(configs) {
         PingHistoryTracker.observe(configs)
     }
@@ -276,12 +358,12 @@ fun MainAppContent(
                 }
             },
             bottomBar = {
-                // Real GPU AGSL Liquid Glass Floating Pill Dock
+                // Real GPU AGSL Liquid Glass 5-Tab Floating Pill Dock
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
@@ -301,10 +383,22 @@ fun MainAppContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                                .padding(horizontal = 5.dp, vertical = 5.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IosDockTabItem(
+                                tab = AppTab.HOME,
+                                icon = Icons.Rounded.Shield,
+                                isSelected = currentTab == AppTab.HOME,
+                                badgeCount = null,
+                                testTag = "tab_home",
+                                onClick = {
+                                    if (currentTab != AppTab.HOME) haptics.tick()
+                                    currentTab = AppTab.HOME
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                             IosDockTabItem(
                                 tab = AppTab.CONFIGS,
                                 icon = Icons.Rounded.Bolt,
@@ -397,6 +491,51 @@ fun MainAppContent(
                     label = "iosTabTransition"
                 ) { tab ->
                     when (tab) {
+                        AppTab.HOME -> VpnHomeScreen(
+                            telemetry = vpnTelemetry,
+                            settings = vpnSettings,
+                            myIpInfo = myIpInfo,
+                            selectedConfig = selectedVpnConfig,
+                            aliveCount = aliveCount,
+                            totalCount = configs.size,
+                            isExtracting = isExtracting,
+                            onPowerClick = { handlePrimaryPowerClick() },
+                            onSelectAutoMode = { auto ->
+                                VpnSettingsStore.update(context) { it.copy(autoBestMode = auto) }
+                            },
+                            onOpenServers = {
+                                haptics.tap()
+                                currentTab = AppTab.CONFIGS
+                            },
+                            onOpenSettings = {
+                                showVpnSettings = true
+                            },
+                            onRefreshIp = {
+                                viewModel.fetchMyIp()
+                            },
+                            onTestTunnelPing = {
+                                HivaVpnService.requestUrlTest(context)
+                            },
+                            onCycleStack = {
+                                val next = when (vpnSettings.stackMode) {
+                                    TunStackMode.MIXED -> TunStackMode.SYSTEM
+                                    TunStackMode.SYSTEM -> TunStackMode.GVISOR
+                                    TunStackMode.GVISOR -> TunStackMode.MIXED
+                                }
+                                VpnSettingsStore.update(context) { it.copy(stackMode = next) }
+                            },
+                            onToggleDns = {
+                                val next = if (vpnSettings.dnsMode == DnsMode.FAKE_IP) DnsMode.DOH else DnsMode.FAKE_IP
+                                VpnSettingsStore.update(context) { it.copy(dnsMode = next) }
+                            },
+                            onToggleRouting = {
+                                val next = if (vpnSettings.routingMode == RoutingMode.SMART_BYPASS) RoutingMode.GLOBAL else RoutingMode.SMART_BYPASS
+                                VpnSettingsStore.update(context) { it.copy(routingMode = next) }
+                            },
+                            onToggleFragment = {
+                                VpnSettingsStore.update(context) { it.copy(enableTlsFragment = !it.enableTlsFragment) }
+                            }
+                        )
                         AppTab.CONFIGS -> ConfigsScreen(
                             viewModel = viewModel,
                             onNavigateToExtractor = {
@@ -408,23 +547,6 @@ fun MainAppContent(
                                 selectedDetailConfigId = cfg.id
                             },
                             vpnTelemetry = vpnTelemetry,
-                            selectedVpnConfig = selectedVpnConfig,
-                            onVpnPowerClick = {
-                                if (vpnTelemetry.state == VpnConnectionState.CONNECTED ||
-                                    vpnTelemetry.state == VpnConnectionState.CONNECTING
-                                ) {
-                                    HivaVpnService.stop(context)
-                                } else {
-                                    val target = selectedVpnConfig
-                                    if (target != null) {
-                                        requestVpnConnect(target)
-                                    } else {
-                                        uiScope.launch {
-                                            snackbarHostState.showSnackbar("ابتدا از بخش استخراج کانفیگ اضافه کنید.")
-                                        }
-                                    }
-                                }
-                            },
                             onToggleVpnConfig = { cfg -> toggleVpnForConfig(cfg) }
                         )
                         AppTab.EXTRACTOR -> ExtractorScreen(viewModel = viewModel)
@@ -435,7 +557,7 @@ fun MainAppContent(
             }
         }
 
-        // Morphing Liquid Glass Detail Sheet Overlay (above Scaffold & dock!)
+        // Morphing Liquid Glass Detail Sheet Overlay
         ConfigDetailSheetOverlay(
             config = selectedDetailConfig,
             isTesting = isTestingPing,
@@ -449,7 +571,31 @@ fun MainAppContent(
             isVpnConnecting = selectedDetailConfig != null &&
                 vpnTelemetry.state == VpnConnectionState.CONNECTING &&
                 vpnTelemetry.activeConfigId == selectedDetailConfig.id,
-            onToggleConnect = { cfg -> toggleVpnForConfig(cfg) }
+            onToggleConnect = { cfg ->
+                selectedDetailConfigId = null
+                toggleVpnForConfig(cfg)
+            }
+        )
+
+        // Flagship Turbo Engine Settings Sheet Overlay
+        VpnSettingsSheetOverlay(
+            visible = showVpnSettings,
+            settings = vpnSettings,
+            isVpnConnected = vpnTelemetry.state == VpnConnectionState.CONNECTED || vpnTelemetry.state == VpnConnectionState.CONNECTING,
+            onUpdate = { transform -> VpnSettingsStore.update(context, transform) },
+            onResetTurbo = {
+                VpnSettingsStore.update(context) { VpnSettings(autoBestMode = it.autoBestMode) }
+            },
+            onApplyAndReconnect = {
+                showVpnSettings = false
+                if (vpnSettings.autoBestMode) {
+                    requestSmartConnect()
+                } else {
+                    val target = selectedVpnConfig
+                    if (target != null) requestVpnConnect(target) else requestSmartConnect()
+                }
+            },
+            onDismiss = { showVpnSettings = false }
         )
     }
 }
@@ -492,7 +638,7 @@ private fun IosDockTabItem(
                 indication = ripple(color = paletteColors.accent.copy(alpha = 0.22f)),
                 onClick = onClick
             )
-            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .padding(vertical = 8.dp, horizontal = 2.dp)
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
@@ -505,14 +651,14 @@ private fun IosDockTabItem(
                     imageVector = icon,
                     contentDescription = tab.title,
                     tint = contentColor,
-                    modifier = Modifier.size(21.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 if (badgeCount != null && badgeCount > 0 && isSelected) {
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
                     Text(
                         text = "$badgeCount",
                         color = contentColor,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -521,7 +667,7 @@ private fun IosDockTabItem(
             Text(
                 text = tab.title,
                 color = contentColor,
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1
             )

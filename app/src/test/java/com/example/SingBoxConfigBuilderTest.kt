@@ -137,4 +137,106 @@ class SingBoxConfigBuilderTest {
         assertEquals("33333333-3333-3333-3333-333333333333", tuicOut.getString("uuid"))
         assertEquals("tuicPass", tuicOut.getString("password"))
     }
+
+    @Test
+    fun v3TurboDefaultsEnableMixedMtu9000FakeIpAndSmartBypass() {
+        val cfg = ProxyConfig(
+            id = "10",
+            name = "Turbo Node",
+            protocol = ProtocolType.VLESS,
+            server = "turbo.example.com",
+            port = 443,
+            rawUri = "vless://11111111-1111-1111-1111-111111111111@turbo.example.com:443?security=tls&type=ws&path=/ws&sni=turbo.example.com#Turbo"
+        )
+        val settings = com.example.vpn.VpnSettings(
+            stackMode = com.example.vpn.TunStackMode.MIXED,
+            dnsMode = com.example.vpn.DnsMode.FAKE_IP,
+            routingMode = com.example.vpn.RoutingMode.SMART_BYPASS,
+            mtu = 9000,
+            tcpFastOpen = true,
+            enableMultiplex = true,
+            enableTlsFragment = true
+        )
+        val root = JSONObject(SingBoxConfigBuilder.buildConfigJson(cfg, includeTun = true, settings = settings))
+
+        val tun = root.getJSONArray("inbounds").getJSONObject(0)
+        assertEquals("mixed", tun.getString("stack"))
+        assertEquals(9000, tun.getInt("mtu"))
+
+        val dns = root.getJSONObject("dns")
+        assertEquals("fakeip_dns", dns.getString("final"))
+        assertTrue(dns.getBoolean("independent_cache"))
+        assertTrue(root.getJSONObject("experimental").getJSONObject("cache_file").getBoolean("store_fakeip"))
+
+        val out = root.getJSONArray("outbounds").getJSONObject(0)
+        assertTrue(out.getBoolean("tcp_fast_open"))
+        assertEquals("h2mux", out.getJSONObject("multiplex").getString("protocol"))
+        assertTrue(out.getJSONObject("tls").getBoolean("fragment"))
+        assertEquals("500ms", out.getJSONObject("tls").getString("fragment_fallback_delay"))
+
+        val rules = root.getJSONObject("route").getJSONArray("rules")
+        var hasIrBypass = false
+        for (i in 0 until rules.length()) {
+            val r = rules.getJSONObject(i)
+            val suffixes = r.optJSONArray("domain_suffix")
+            if (suffixes != null && suffixes.toString().contains(".ir") && r.optString("outbound") == "direct") {
+                hasIrBypass = true
+            }
+        }
+        assertTrue(hasIrBypass)
+    }
+
+    @Test
+    fun multiplexIsSkippedForXtlsVisionAndSafeFallbackDisablesOptionalFeatures() {
+        val visionCfg = ProxyConfig(
+            id = "11",
+            name = "Vision Node",
+            protocol = ProtocolType.VLESS,
+            server = "vision.example.com",
+            port = 443,
+            rawUri = "vless://11111111-1111-1111-1111-111111111111@vision.example.com:443?security=reality&flow=xtls-rprx-vision&sni=www.microsoft.com&pbk=pbk123&type=tcp#Vision"
+        )
+        val turbo = com.example.vpn.VpnSettings(enableMultiplex = true, enableTlsFragment = true, tcpFastOpen = true)
+        val out = JSONObject(SingBoxConfigBuilder.buildConfigJson(visionCfg, settings = turbo))
+            .getJSONArray("outbounds").getJSONObject(0)
+        assertFalse(out.has("multiplex"))
+        assertFalse(out.getJSONObject("tls").has("fragment"))
+
+        val safe = SingBoxConfigBuilder.safeFallbackSettings(turbo)
+        assertEquals(com.example.vpn.TunStackMode.GVISOR, safe.stackMode)
+        assertEquals(com.example.vpn.DnsMode.DOH, safe.dnsMode)
+        assertEquals(1400, safe.effectiveMtu)
+        assertFalse(safe.tcpFastOpen)
+        assertFalse(safe.enableMultiplex)
+        assertFalse(safe.enableTlsFragment)
+    }
+
+    @Test
+    fun autoGroupConfigBuildsSelectorAndUrlTestGroup() {
+        val node1 = ProxyConfig(
+            id = "21",
+            name = "Node 1",
+            protocol = ProtocolType.TROJAN,
+            server = "n1.example.com",
+            port = 443,
+            rawUri = "trojan://pass1@n1.example.com:443?security=tls&sni=n1.example.com#N1"
+        )
+        val node2 = ProxyConfig(
+            id = "22",
+            name = "Node 2",
+            protocol = ProtocolType.TROJAN,
+            server = "n2.example.com",
+            port = 443,
+            rawUri = "trojan://pass2@n2.example.com:443?security=tls&sni=n2.example.com#N2"
+        )
+        val (json, count) = SingBoxConfigBuilder.buildAutoGroupConfigJson(listOf(node1, node2))
+        assertEquals(2, count)
+        val outbounds = JSONObject(json).getJSONArray("outbounds")
+        assertEquals("selector", outbounds.getJSONObject(0).getString("type"))
+        assertEquals("proxy", outbounds.getJSONObject(0).getString("tag"))
+        assertEquals("auto-best", outbounds.getJSONObject(0).getString("default"))
+        assertEquals("urltest", outbounds.getJSONObject(1).getString("type"))
+        assertEquals("auto-best", outbounds.getJSONObject(1).getString("tag"))
+        assertEquals(2, outbounds.getJSONObject(1).getJSONArray("outbounds").length())
+    }
 }

@@ -78,7 +78,6 @@ import com.example.ui.components.ExtractingSkeletonStrip
 import com.example.ui.components.LuxuryButton
 import com.example.ui.components.LuxuryProtocolChip
 import com.example.ui.components.ScrambleNumberText
-import com.example.ui.components.VpnControlCard
 import com.example.ui.components.gyroMetallicSheen
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnTelemetry
@@ -108,8 +107,6 @@ fun ConfigsScreen(
     onNavigateToExtractor: () -> Unit = {},
     onOpenDetail: ((ProxyConfig) -> Unit)? = null,
     vpnTelemetry: VpnTelemetry = VpnTelemetry(),
-    selectedVpnConfig: ProxyConfig? = null,
-    onVpnPowerClick: () -> Unit = {},
     onToggleVpnConfig: ((ProxyConfig) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -173,15 +170,6 @@ fun ConfigsScreen(
                     onCancelTesting = { viewModel.cancelPingTest() }
                 )
             }
-        }
-
-        // 1.5 Real VPN Power Control Deck (sing-box gVisor TUN)
-        item(key = "vpn_power_card") {
-            VpnControlCard(
-                telemetry = vpnTelemetry,
-                selectedConfig = selectedVpnConfig,
-                onPowerClick = onVpnPowerClick
-            )
         }
 
         // 2. Hero Summary Card with Gyroscope Metallic Sheen + Scramble KPIs

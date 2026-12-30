@@ -5,4 +5,10 @@
     <string name="vpn_notif_title_connecting">در حال اتصال VPN...</string>
     <string name="vpn_notif_title_connected">Hiva Config متصل است</string>
     <string name="vpn_action_disconnect">قطع اتصال</string>
+    <string name="qs_tile_label">Hiva VPN</string>
+    <string name="qs_tile_connected">متصل</string>
+    <string name="qs_tile_connecting">در حال اتصال...</string>
+    <string name="qs_tile_disconnecting">در حال قطع...</string>
+    <string name="qs_tile_disconnected">قطع شده</string>
+    <string name="qs_tile_error">خطای اتصال</string>
 </resources>
