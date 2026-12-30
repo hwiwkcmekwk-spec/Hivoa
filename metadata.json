@@ -1,0 +1,6 @@
+{
+  "name": "Hiva Config",
+  "description": "Version 1.1: Advanced 2026 proxy config extractor and analyzer with real TCP ping latency test, real delay TLS handshakes, fast deduplication, and IP geolocation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

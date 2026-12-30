@@ -1,0 +1,891 @@
+package com.example.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.model.ProxyConfig
+import io.nekohasekai.libbox.CommandClient
+import io.nekohasekai.libbox.CommandClientHandler
+import io.nekohasekai.libbox.CommandClientOptions
+import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.CommandServerHandler
+import io.nekohasekai.libbox.ConnectionEvents
+import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.LocalDNSTransport
+import io.nekohasekai.libbox.LogIterator
+import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
+import io.nekohasekai.libbox.NetworkInterfaceIterator
+import io.nekohasekai.libbox.Notification as LibboxNotification
+import io.nekohasekai.libbox.OutboundGroupIterator
+import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.RoutePrefixIterator
+import io.nekohasekai.libbox.ServiceStatusMessage
+import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.StatusMessage
+import io.nekohasekai.libbox.StringIterator
+import io.nekohasekai.libbox.SystemProxyStatus
+import io.nekohasekai.libbox.TunOptions
+import io.nekohasekai.libbox.WIFIState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
+import java.net.Inet6Address
+import java.net.InetSocketAddress
+import java.net.NetworkInterface as JavaNetworkInterface
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Real system-wide Android VpnService powered by sing-box (io.nekohasekai.libbox) gVisor TUN stack.
+ * Supports VLESS (TCP/REALITY/WS/gRPC/HTTPUpgrade), VMess, Trojan, Shadowsocks, Hysteria2, and TUIC.
+ */
+class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isStopping = AtomicBoolean(false)
+
+    @Volatile
+    private var commandServer: CommandServer? = null
+
+    @Volatile
+    private var commandClient: CommandClient? = null
+
+    @Volatile
+    private var tunPfd: ParcelFileDescriptor? = null
+
+    @Volatile
+    private var currentConfigJson: String? = null
+
+    @Volatile
+    private var currentDisplayName: String = "Hiva Config"
+
+    @Volatile
+    private var defaultInterfaceListener: InterfaceUpdateListener? = null
+
+    @Volatile
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var activeUnderlyingNetwork: Network? = null
+
+    private var lastNotificationUpdateMs: Long = 0L
+
+    private val connectivityManager by lazy {
+        getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+
+    private val notificationManager by lazy {
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpnInternal()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                val configJson = intent.getStringExtra(EXTRA_CONFIG_JSON)
+                val configId = intent.getStringExtra(EXTRA_CONFIG_ID)
+                val configName = intent.getStringExtra(EXTRA_CONFIG_NAME).orEmpty().ifBlank { "Hiva Config" }
+                val server = intent.getStringExtra(EXTRA_CONFIG_SERVER).orEmpty()
+                val port = intent.getIntExtra(EXTRA_CONFIG_PORT, 0)
+                val flag = intent.getStringExtra(EXTRA_CONFIG_FLAG).orEmpty().ifBlank { "🌐" }
+                val protocol = intent.getStringExtra(EXTRA_CONFIG_PROTOCOL).orEmpty()
+
+                if (configJson.isNullOrBlank()) {
+                    VpnStateHolder.setError("پیکربندی VPN دریافت نشد.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                isStopping.set(false)
+                currentDisplayName = configName
+                currentConfigJson = configJson
+
+                // Mandatory immediate foreground promotion for Android 8–16
+                startForegroundCompat(
+                    buildNotification(
+                        title = getString(R.string.vpn_notif_title_connecting),
+                        text = "$flag $configName"
+                    )
+                )
+
+                VpnStateHolder.setConnectingMeta(
+                    id = configId,
+                    name = configName,
+                    server = server,
+                    port = port,
+                    flag = flag,
+                    protocol = protocol
+                )
+
+                serviceScope.launch {
+                    startTunnel(configJson)
+                }
+                return START_STICKY
+            }
+            else -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
+    }
+
+    private fun startTunnel(configJson: String) {
+        try {
+            initializeLibboxOnce(applicationContext)
+
+            // Tear down any previous session cleanly before switching servers
+            disconnectCommandClient()
+            closeTunDescriptor()
+
+            var server = commandServer
+            if (server == null) {
+                server = Libbox.newCommandServer(this, this)
+                server.start()
+                commandServer = server
+            }
+
+            // Validate generated sing-box JSON before establishing TUN
+            try {
+                server.checkConfig(configJson)
+            } catch (e: Throwable) {
+                val reason = humanizeError(e)
+                Log.e(TAG, "sing-box checkConfig failed: $reason", e)
+                VpnStateHolder.setError(reason)
+                stopVpnInternal(preserveError = true)
+                return
+            }
+
+            val overrideOptions = OverrideOptions().apply {
+                autoRedirect = false
+            }
+            server.startOrReloadService(configJson, overrideOptions)
+
+            if (isStopping.get()) {
+                stopVpnInternal()
+                return
+            }
+
+            VpnStateHolder.setConnected()
+            updateNotification(
+                title = getString(R.string.vpn_notif_title_connected),
+                text = currentDisplayName,
+                force = true
+            )
+
+            // Attach live traffic telemetry client (best effort — never fails the tunnel)
+            attachCommandClientAsync()
+        } catch (e: Throwable) {
+            val reason = humanizeError(e)
+            Log.e(TAG, "Failed to start sing-box VPN service: $reason", e)
+            VpnStateHolder.setError(reason)
+            stopVpnInternal(preserveError = true)
+        }
+    }
+
+    private fun attachCommandClientAsync() {
+        serviceScope.launch {
+            delay(350)
+            if (isStopping.get()) return@launch
+            try {
+                val options = CommandClientOptions().apply {
+                    addCommand(Libbox.CommandStatus)
+                    statusInterval = 1_000_000_000L // 1 second in nanoseconds
+                }
+                val handler = object : CommandClientHandler {
+                    override fun clearLogs() {}
+                    override fun connected() {}
+                    override fun disconnected(message: String?) {}
+                    override fun initializeClashMode(modeList: StringIterator?, currentMode: String?) {}
+                    override fun setDefaultLogLevel(level: Int) {}
+                    override fun updateClashMode(newMode: String?) {}
+                    override fun writeConnectionEvents(events: ConnectionEvents?) {}
+                    override fun writeGroups(groups: OutboundGroupIterator?) {}
+                    override fun writeLogs(messageList: LogIterator?) {}
+                    override fun writeServiceStatus(message: ServiceStatusMessage?) {}
+                    override fun writeStatus(message: StatusMessage?) {
+                        if (message == null || isStopping.get()) return
+                        VpnStateHolder.updateTraffic(
+                            uplinkBps = message.uplink,
+                            downlinkBps = message.downlink,
+                            uplinkTotal = message.uplinkTotal,
+                            downlinkTotal = message.downlinkTotal
+                        )
+                        val rateText = "↓ ${VpnStateHolder.formatRate(message.downlink)}  •  ↑ ${VpnStateHolder.formatRate(message.uplink)}"
+                        updateNotification(
+                            title = "$currentDisplayName • متصل",
+                            text = rateText,
+                            force = false
+                        )
+                    }
+                }
+                val client = Libbox.newCommandClient(handler, options)
+                client.connect()
+                commandClient = client
+            } catch (e: Throwable) {
+                Log.w(TAG, "CommandClient telemetry unavailable: ${e.message}")
+            }
+        }
+    }
+
+    private fun disconnectCommandClient() {
+        val client = commandClient
+        commandClient = null
+        try {
+            client?.disconnect()
+        } catch (_: Throwable) {}
+    }
+
+    private fun closeTunDescriptor() {
+        val pfd = tunPfd
+        tunPfd = null
+        try {
+            pfd?.close()
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopVpnInternal(preserveError: Boolean = false) {
+        if (!isStopping.compareAndSet(false, true)) return
+        if (!preserveError) {
+            VpnStateHolder.setDisconnecting()
+        }
+
+        serviceScope.launch {
+            try {
+                disconnectCommandClient()
+                closeDefaultInterfaceMonitor(defaultInterfaceListener)
+                try {
+                    commandServer?.closeService()
+                } catch (_: Throwable) {}
+                try {
+                    commandServer?.close()
+                } catch (_: Throwable) {}
+                commandServer = null
+                closeTunDescriptor()
+            } finally {
+                if (!preserveError) {
+                    VpnStateHolder.setDisconnected()
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        stopForeground(true)
+                    }
+                } catch (_: Throwable) {}
+                stopSelf()
+            }
+        }
+    }
+
+    override fun onRevoke() {
+        stopVpnInternal()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        if (!isStopping.get()) {
+            disconnectCommandClient()
+            closeDefaultInterfaceMonitor(defaultInterfaceListener)
+            try {
+                commandServer?.closeService()
+            } catch (_: Throwable) {}
+            try {
+                commandServer?.close()
+            } catch (_: Throwable) {}
+            commandServer = null
+            closeTunDescriptor()
+            if (VpnStateHolder.telemetry.value.state != VpnConnectionState.ERROR) {
+                VpnStateHolder.setDisconnected()
+            }
+        }
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    // -------------------------------------------------------------------------
+    // PlatformInterface implementation (bridge between sing-box Go core & Android)
+    // -------------------------------------------------------------------------
+
+    override fun autoDetectInterfaceControl(fd: Int) {
+        if (!protect(fd)) {
+            throw IllegalStateException("عدم موفقیت در محافظت از سوکت (VpnService.protect).")
+        }
+    }
+
+    override fun openTun(options: TunOptions): Int {
+        val builder = Builder()
+            .setSession("Hiva Config")
+            .setMtu(options.mtu.takeIf { it in 1280..9000 } ?: 1400)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+
+        val inet4Addr = options.inet4Address
+        while (inet4Addr != null && inet4Addr.hasNext()) {
+            val prefix = inet4Addr.next()
+            builder.addAddress(prefix.address(), prefix.prefix())
+        }
+
+        val inet6Addr = options.inet6Address
+        while (inet6Addr != null && inet6Addr.hasNext()) {
+            val prefix = inet6Addr.next()
+            builder.addAddress(prefix.address(), prefix.prefix())
+        }
+
+        if (options.autoRoute) {
+            try {
+                val dnsServer = options.dnsServerAddress?.value
+                if (!dnsServer.isNullOrBlank()) {
+                    builder.addDnsServer(dnsServer)
+                } else {
+                    builder.addDnsServer("172.19.0.2")
+                }
+            } catch (_: Throwable) {
+                builder.addDnsServer("1.1.1.1")
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                addRoutesModern(builder, options.inet4RouteAddress, options.inet4RouteExcludeAddress, isIpv6 = false)
+                addRoutesModern(builder, options.inet6RouteAddress, options.inet6RouteExcludeAddress, isIpv6 = true)
+            } else {
+                addRoutesLegacy(builder, options.inet4RouteRange, isIpv6 = false)
+                addRoutesLegacy(builder, options.inet6RouteRange, isIpv6 = true)
+            }
+        }
+
+        // Prevent our own app sockets from ever looping back through the TUN
+        try {
+            builder.addDisallowedApplication(packageName)
+        } catch (_: Throwable) {}
+
+        val excludePackages = options.excludePackage
+        while (excludePackages != null && excludePackages.hasNext()) {
+            val pkg = excludePackages.next()
+            if (pkg.isNotBlank() && pkg != packageName) {
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: Throwable) {}
+            }
+        }
+
+        val includePackages = options.includePackage
+        while (includePackages != null && includePackages.hasNext()) {
+            val pkg = includePackages.next()
+            if (pkg.isNotBlank() && pkg != packageName) {
+                try {
+                    builder.addAllowedApplication(pkg)
+                } catch (_: Throwable) {}
+            }
+        }
+
+        activeUnderlyingNetwork?.let { net ->
+            try {
+                builder.setUnderlyingNetworks(arrayOf(net))
+            } catch (_: Throwable) {}
+        }
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("دسترسی VPN توسط سیستم تایید نشد یا با VPN دیگری تداخل دارد.")
+
+        closeTunDescriptor()
+        tunPfd = pfd
+        return pfd.fd
+    }
+
+    private fun addRoutesModern(
+        builder: Builder,
+        includeRoutes: RoutePrefixIterator?,
+        excludeRoutes: RoutePrefixIterator?,
+        isIpv6: Boolean
+    ) {
+        var addedAny = false
+        while (includeRoutes != null && includeRoutes.hasNext()) {
+            val prefix = includeRoutes.next()
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    builder.addRoute(prefix.address(), prefix.prefix())
+                }
+                addedAny = true
+            } catch (_: Throwable) {}
+        }
+        if (!addedAny && !isIpv6) {
+            builder.addRoute("0.0.0.0", 0)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            while (excludeRoutes != null && excludeRoutes.hasNext()) {
+                val prefix = excludeRoutes.next()
+                try {
+                    val ip = java.net.InetAddress.getByName(prefix.address())
+                    builder.excludeRoute(android.net.IpPrefix(ip, prefix.prefix()))
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun addRoutesLegacy(
+        builder: Builder,
+        ranges: RoutePrefixIterator?,
+        isIpv6: Boolean
+    ) {
+        var addedAny = false
+        while (ranges != null && ranges.hasNext()) {
+            val prefix = ranges.next()
+            try {
+                builder.addRoute(prefix.address(), prefix.prefix())
+                addedAny = true
+            } catch (_: Throwable) {}
+        }
+        if (!addedAny && !isIpv6) {
+            builder.addRoute("0.0.0.0", 0)
+        }
+    }
+
+    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
+        defaultInterfaceListener = listener
+        val currentNet = connectivityManager.activeNetwork
+        if (currentNet != null) {
+            notifyInterfaceChanged(currentNet, listener)
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                notifyInterfaceChanged(network, listener)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                notifyInterfaceChanged(network, listener)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                notifyInterfaceChanged(network, listener)
+            }
+
+            override fun onLost(network: Network) {
+                if (activeUnderlyingNetwork == network) {
+                    activeUnderlyingNetwork = null
+                }
+            }
+        }
+        networkCallback = callback
+
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            connectivityManager.registerNetworkCallback(request, callback)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to register network callback: ${e.message}")
+        }
+    }
+
+    private fun notifyInterfaceChanged(network: Network, listener: InterfaceUpdateListener) {
+        try {
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: return
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
+
+            val linkProps = connectivityManager.getLinkProperties(network) ?: return
+            val ifaceName = linkProps.interfaceName ?: return
+            val iface = JavaNetworkInterface.getByName(ifaceName)
+            val index = iface?.index ?: return
+
+            activeUnderlyingNetwork = network
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                try {
+                    setUnderlyingNetworks(arrayOf(network))
+                } catch (_: Throwable) {}
+            }
+
+            val isExpensive = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            val isConstrained = false
+            listener.updateDefaultInterface(ifaceName, index, isExpensive, isConstrained)
+        } catch (_: Throwable) {}
+    }
+
+    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {
+        val cb = networkCallback
+        networkCallback = null
+        defaultInterfaceListener = null
+        if (cb != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(cb)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun getInterfaces(): NetworkInterfaceIterator {
+        val list = mutableListOf<LibboxNetworkInterface>()
+        try {
+            val activeNet = activeUnderlyingNetwork ?: connectivityManager.activeNetwork
+            val activeCaps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
+            val activeLp = activeNet?.let { connectivityManager.getLinkProperties(it) }
+
+            val ifaces = Collections.list(JavaNetworkInterface.getNetworkInterfaces() ?: Collections.emptyEnumeration())
+            for (ni in ifaces) {
+                if (ni.isLoopback || !ni.isUp) continue
+                val addrs = ni.interfaceAddresses.mapNotNull { ia ->
+                    val host = ia.address?.hostAddress?.substringBefore("%") ?: return@mapNotNull null
+                    "$host/${ia.networkPrefixLength}"
+                }
+                if (addrs.isEmpty()) continue
+
+                val flags = buildInterfaceFlags(ni)
+                val libNi = LibboxNetworkInterface().apply {
+                    index = ni.index
+                    mtu = runCatching { ni.mtu }.getOrDefault(1500)
+                    name = ni.name
+                    addresses = listToStringIterator(addrs)
+                    this.flags = flags
+                    type = when {
+                        activeLp?.interfaceName == ni.name && activeCaps != null -> {
+                            when {
+                                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
+                                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
+                                activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Libbox.InterfaceTypeEthernet
+                                else -> Libbox.InterfaceTypeOther
+                            }
+                        }
+                        ni.name.startsWith("wlan") -> Libbox.InterfaceTypeWIFI
+                        ni.name.startsWith("rmnet") || ni.name.startsWith("ccmni") -> Libbox.InterfaceTypeCellular
+                        else -> Libbox.InterfaceTypeOther
+                    }
+                    dnsServer = if (activeLp?.interfaceName == ni.name) {
+                        listToStringIterator(activeLp.dnsServers.mapNotNull { it.hostAddress })
+                    } else {
+                        listToStringIterator(emptyList())
+                    }
+                    metered = if (activeLp?.interfaceName == ni.name && activeCaps != null) {
+                        !activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    } else {
+                        false
+                    }
+                }
+                list.add(libNi)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "getInterfaces error: ${e.message}")
+        }
+
+        return object : NetworkInterfaceIterator {
+            private val iter = list.iterator()
+            override fun hasNext(): Boolean = iter.hasNext()
+            override fun next(): LibboxNetworkInterface = iter.next()
+        }
+    }
+
+    private fun buildInterfaceFlags(ni: JavaNetworkInterface): Int {
+        var flags = 0
+        runCatching {
+            if (ni.isUp) flags = flags or 1
+            if (ni.isLoopback) flags = flags or 4
+            if (ni.isPointToPoint) flags = flags or 8
+            if (ni.supportsMulticast()) flags = flags or 16
+        }
+        return flags
+    }
+
+    override fun findConnectionOwner(
+        ipProtocol: Int,
+        sourceAddress: String?,
+        sourcePort: Int,
+        destinationAddress: String?,
+        destinationPort: Int
+    ): ConnectionOwner {
+        val owner = ConnectionOwner()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !sourceAddress.isNullOrBlank() && !destinationAddress.isNullOrBlank()) {
+            try {
+                val src = InetSocketAddress(sourceAddress, sourcePort)
+                val dst = InetSocketAddress(destinationAddress, destinationPort)
+                val uid = connectivityManager.getConnectionOwnerUid(ipProtocol, src, dst)
+                if (uid > 0) {
+                    owner.userId = uid
+                    val pkgs = packageManager.getPackagesForUid(uid)
+                    if (!pkgs.isNullOrEmpty()) {
+                        owner.androidPackageName = pkgs[0]
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+        return owner
+    }
+
+    override fun clearDNSCache() {}
+
+    override fun includeAllNetworks(): Boolean = false
+
+    override fun localDNSTransport(): LocalDNSTransport? = null
+
+    override fun readWIFIState(): WIFIState? = null
+
+    override fun sendNotification(notification: LibboxNotification) {
+        val title = notification.title.orEmpty().ifBlank { getString(R.string.app_name) }
+        val body = notification.body.orEmpty()
+        if (body.isNotBlank()) {
+            updateNotification(title, body, force = true)
+        }
+    }
+
+    override fun systemCertificates(): StringIterator = listToStringIterator(emptyList())
+
+    override fun underNetworkExtension(): Boolean = false
+
+    override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
+
+    override fun useProcFS(): Boolean = false
+
+    // -------------------------------------------------------------------------
+    // CommandServerHandler implementation
+    // -------------------------------------------------------------------------
+
+    override fun getSystemProxyStatus(): SystemProxyStatus {
+        return SystemProxyStatus().apply {
+            available = false
+            enabled = false
+        }
+    }
+
+    override fun serviceReload() {
+        val json = currentConfigJson ?: return
+        val server = commandServer ?: return
+        server.startOrReloadService(json, OverrideOptions())
+    }
+
+    override fun serviceStop() {
+        stopVpnInternal()
+    }
+
+    override fun setSystemProxyEnabled(isEnabled: Boolean) {}
+
+    override fun writeDebugMessage(message: String?) {
+        if (!message.isNullOrBlank()) {
+            Log.d(TAG, message)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Notification helpers
+    // -------------------------------------------------------------------------
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                getString(R.string.vpn_channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.vpn_channel_description)
+                setShowBadge(false)
+            }
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(title: String, text: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = Intent(this, HivaVpnService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(contentPending)
+            .addAction(0, getString(R.string.vpn_action_disconnect), stopPending)
+            .build()
+    }
+
+    private fun startForegroundCompat(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun updateNotification(title: String, text: String, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotificationUpdateMs < 1500L) return
+        lastNotificationUpdateMs = now
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(title, text))
+        } catch (_: Throwable) {}
+    }
+
+    private fun listToStringIterator(values: List<String>): StringIterator {
+        return object : StringIterator {
+            private var idx = 0
+            override fun hasNext(): Boolean = idx < values.size
+            override fun len(): Int = values.size
+            override fun next(): String = values[idx++]
+        }
+    }
+
+    private fun humanizeError(e: Throwable): String {
+        val msg = e.message.orEmpty().trim()
+        return when {
+            msg.isBlank() -> "خطا در راه‌اندازی هسته VPN."
+            msg.contains("XHTTP", ignoreCase = true) -> msg
+            msg.contains("reality", ignoreCase = true) -> "تنظیمات Reality ناقص یا نامعتبر است: $msg"
+            msg.contains("decode", ignoreCase = true) || msg.contains("parse", ignoreCase = true) ->
+                "ساختار کانفیگ با هسته sing-box سازگار نیست."
+            msg.contains("address already in use", ignoreCase = true) ->
+                "پورت داخلی در حال استفاده است؛ دوباره تلاش کنید."
+            else -> msg.take(120)
+        }
+    }
+
+    companion object {
+        private const val TAG = "HivaVpnService"
+        private const val NOTIFICATION_CHANNEL_ID = "hiva_vpn_channel"
+        private const val NOTIFICATION_ID = 2027
+
+        const val ACTION_START = "com.example.vpn.ACTION_START"
+        const val ACTION_STOP = "com.example.vpn.ACTION_STOP"
+
+        private const val EXTRA_CONFIG_JSON = "extra_config_json"
+        private const val EXTRA_CONFIG_ID = "extra_config_id"
+        private const val EXTRA_CONFIG_NAME = "extra_config_name"
+        private const val EXTRA_CONFIG_SERVER = "extra_config_server"
+        private const val EXTRA_CONFIG_PORT = "extra_config_port"
+        private const val EXTRA_CONFIG_FLAG = "extra_config_flag"
+        private const val EXTRA_CONFIG_PROTOCOL = "extra_config_protocol"
+
+        private val libboxInitialized = AtomicBoolean(false)
+
+        fun initializeLibboxOnce(context: Context) {
+            if (!libboxInitialized.compareAndSet(false, true)) return
+            val appCtx = context.applicationContext
+            val baseDir = appCtx.filesDir
+            val workingDir = File(baseDir, "singbox").apply { mkdirs() }
+            val tempDir = File(appCtx.cacheDir, "singbox").apply { mkdirs() }
+
+            val setupOptions = SetupOptions().apply {
+                basePath = baseDir.absolutePath
+                workingPath = workingDir.absolutePath
+                tempPath = tempDir.absolutePath
+                fixAndroidStack = true
+                logMaxLines = 200L
+                debug = false
+            }
+            try {
+                Libbox.setup(setupOptions)
+            } catch (e: Throwable) {
+                libboxInitialized.set(false)
+                throw e
+            }
+        }
+
+        /**
+         * Builds the sing-box JSON and launches [HivaVpnService] in the foreground.
+         * Returns null on success or a Persian error string if the config cannot be converted.
+         */
+        fun start(context: Context, config: ProxyConfig): String? {
+            val configJson = try {
+                SingBoxConfigBuilder.buildConfigJson(config, includeTun = true)
+            } catch (e: IllegalArgumentException) {
+                val msg = e.message ?: "کانفیگ نامعتبر است."
+                VpnStateHolder.setError(msg)
+                return msg
+            } catch (e: Throwable) {
+                val msg = "خطا در آماده‌سازی کانفیگ: ${e.message?.take(80) ?: "unknown"}"
+                VpnStateHolder.setError(msg)
+                return msg
+            }
+
+            VpnStateHolder.setConnecting(config)
+
+            val intent = Intent(context, HivaVpnService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_CONFIG_JSON, configJson)
+                putExtra(EXTRA_CONFIG_ID, config.id)
+                putExtra(EXTRA_CONFIG_NAME, config.displayTitle)
+                putExtra(EXTRA_CONFIG_SERVER, config.server)
+                putExtra(EXTRA_CONFIG_PORT, config.port)
+                putExtra(EXTRA_CONFIG_FLAG, config.flagEmoji.ifBlank { "🌐" })
+                putExtra(EXTRA_CONFIG_PROTOCOL, config.protocol.label)
+            }
+
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                null
+            } catch (e: Throwable) {
+                val msg = "امکان شروع سرویس VPN وجود ندارد: ${e.message?.take(80) ?: ""}"
+                VpnStateHolder.setError(msg)
+                msg
+            }
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, HivaVpnService::class.java).apply {
+                action = ACTION_STOP
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Throwable) {
+                VpnStateHolder.setDisconnected()
+            }
+        }
+    }
+}

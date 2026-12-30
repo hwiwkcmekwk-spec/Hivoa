@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Hiva Config</string>
+    <string name="vpn_channel_name">اتصال VPN</string>
+    <string name="vpn_channel_description">وضعیت زنده و سرعت تونل امن Hiva Config</string>
+    <string name="vpn_notif_title_connecting">در حال اتصال VPN...</string>
+    <string name="vpn_notif_title_connected">Hiva Config متصل است</string>
+    <string name="vpn_action_disconnect">قطع اتصال</string>
+</resources>
