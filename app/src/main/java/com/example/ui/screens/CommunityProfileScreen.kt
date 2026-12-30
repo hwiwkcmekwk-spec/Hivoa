@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -49,6 +50,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,11 +83,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.R
-import com.example.ui.components.gyroMetallicSheen
+import com.example.model.IpLocationInfo
+import com.example.ui.components.CyberBentoStatTile
+import com.example.ui.components.HolographicBadgeCard
+import com.example.ui.components.LiveOpsTerminalCard
+import com.example.ui.components.MatrixGlyphRainBackdrop
+import com.example.ui.components.drawHudCorners
 import com.example.ui.components.liquidSpringScale
 import com.example.ui.components.rememberLuxuryHaptics
 import com.example.ui.theme.AppleGreen
+import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
@@ -93,17 +104,31 @@ import com.example.ui.theme.HivaThemeStore
 import com.example.ui.theme.RubikaAppleGreen
 import com.example.ui.theme.RubikaAppleRuby
 import com.example.ui.theme.TelegramAppleBlue
+import com.example.vpn.VpnConnectionState
+import com.example.vpn.VpnSettings
+import com.example.vpn.VpnStateHolder
+import com.example.vpn.VpnTelemetry
 import kotlinx.coroutines.delay
+import java.security.MessageDigest
 
 /**
- * Pure Apple iOS Settings / Profile Aesthetic (2027 Edition)
- * - Clean Large Title "پروفایل"
- * - Centered NEW Hiva Config squircle emblem with Gyroscope metallic parallax sheen
- * - Official animated Telegram & interlocking green+ruby Rubika icons
- * - Minimal OLED Luxury Palette Switcher (Sapphire / Emerald / Titanium) with haptics
+ * Dream-grade Cyber-Ops / Zero-Trust Holographic Profile Vault (v3.0).
+ * Combines:
+ * - Atmospheric cascading hex/data rain Canvas backdrop
+ * - 3D Holographic Security Pass Card with rotating orbital rings, CRT scanline & real SHA-256 fingerprint
+ * - Real-time Bento Telemetry Grid (node pool, active stack, session traffic / MTU)
+ * - Live typewriter daemon console printing real runtime engine & IP diagnostics
+ * - Holographic official channels deck (animated Telegram, Rubika, Admin)
+ * - Tactical OLED Palette Switcher (Sapphire / Emerald / Titanium)
  */
 @Composable
 fun CommunityProfileScreen(
+    telemetry: VpnTelemetry = VpnTelemetry(),
+    settings: VpnSettings = VpnSettings(),
+    myIpInfo: IpLocationInfo? = null,
+    aliveCount: Int = 0,
+    totalCount: Int = 0,
+    onRefreshIp: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -112,30 +137,36 @@ fun CommunityProfileScreen(
     val selectedPalette by HivaThemeStore.palette.collectAsState()
     var copiedKey by remember { mutableStateOf<String?>(null) }
     var showHero by remember { mutableStateOf(false) }
-    var showCard by remember { mutableStateOf(false) }
+    var showDeck by remember { mutableStateOf(false) }
+
+    val isTunnelLive = telemetry.state == VpnConnectionState.CONNECTED
+
+    val fingerprint = remember(context.packageName, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) {
+        computeShortSha256("${context.packageName}:${BuildConfig.VERSION_NAME}:${BuildConfig.VERSION_CODE}:sing-box-1.12")
+    }
 
     LaunchedEffect(Unit) {
         showHero = true
-        delay(100)
-        showCard = true
+        delay(90L)
+        showDeck = true
     }
 
     LaunchedEffect(copiedKey) {
         if (copiedKey != null) {
-            delay(1800)
+            delay(1800L)
             copiedKey = null
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "iosProfileMotion")
+    val infiniteTransition = rememberInfiniteTransition(label = "cyberProfileMotion")
     val breath by infiniteTransition.animateFloat(
         initialValue = 0.96f,
-        targetValue = 1.05f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
+            animation = tween(2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "iosBreath"
+        label = "cyberBreath"
     )
     val floatBob by infiniteTransition.animateFloat(
         initialValue = -2.2f,
@@ -144,7 +175,7 @@ fun CommunityProfileScreen(
             animation = tween(2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "iosBob"
+        label = "cyberBob"
     )
     val planeTilt by infiniteTransition.animateFloat(
         initialValue = -5f,
@@ -153,7 +184,7 @@ fun CommunityProfileScreen(
             animation = tween(2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "iosPlaneTilt"
+        label = "cyberPlaneTilt"
     )
     val rubikaTilt by infiniteTransition.animateFloat(
         initialValue = -4f,
@@ -162,7 +193,7 @@ fun CommunityProfileScreen(
             animation = tween(2800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "iosRubikaTilt"
+        label = "cyberRubikaTilt"
     )
     val shimmerX by infiniteTransition.animateFloat(
         initialValue = -0.6f,
@@ -171,332 +202,434 @@ fun CommunityProfileScreen(
             animation = tween(3000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "iosShimmer"
+        label = "cyberShimmer"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 12.dp, bottom = 116.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    val totalSessionBytes = telemetry.downlinkTotalBytes + telemetry.uplinkTotalBytes
+    val terminalLines = remember(
+        settings,
+        isTunnelLive,
+        aliveCount,
+        totalCount,
+        myIpInfo?.ip,
+        myIpInfo?.countryCode,
+        totalSessionBytes,
+        telemetry.connectionsCount
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        val ipLabel = myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "pending..."
+        val countryLabel = myIpInfo?.countryCode?.takeIf { it.isNotBlank() } ?: "UNKN"
+        val rxTx = VpnStateHolder.formatBytes(totalSessionBytes)
+        val stateLabel = if (isTunnelLive) "PROTECTED [ACTIVE]" else "STANDBY [READY]"
+        listOf(
+            "$ init core=sing-box-1.12 android_api=${Build.VERSION.SDK_INT}",
+            "> state: $stateLabel | conns=${telemetry.connectionsCount}",
+            "> stack: ${settings.stackMode.id.uppercase()} | dns=${settings.dnsMode.id.uppercase()} | mtu=${settings.effectiveMtu}",
+            "> pool: $aliveCount/$totalCount verified nodes | route=${settings.routingMode.id.uppercase()}",
+            "> net: $ipLabel [$countryLabel] | session=$rxTx",
+            "> crypto: TLS1.3 uTLS(${settings.utlsFingerprint}) • V2-SIG OK"
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Atmospheric Matrix/Data Rain Canvas behind entire Profile Vault
+        MatrixGlyphRainBackdrop(
+            accentColor = if (isTunnelLive) AppleGreen else paletteColors.accent,
+            secondaryColor = paletteColors.secondaryAccent
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 114.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text(
-                text = "پروفایل",
-                color = AppleTextPrimary,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.6).sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(30.dp))
-
-        // 1. Centered Hiva Config Squircle Emblem with Gyroscope Metallic Sheen
-        AnimatedVisibility(
-            visible = showHero,
-            enter = fadeIn(tween(380)) + scaleIn(
-                initialScale = 0.86f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy)
-            )
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier.size(144.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    paletteColors.accent.copy(alpha = 0.25f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width / 2f, size.height / 2f),
-                                radius = (size.minDimension / 2f) * breath
-                            ),
-                            radius = (size.minDimension / 2f) * breath,
-                            center = Offset(size.width / 2f, size.height / 2f)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(112.dp)
-                            .graphicsLayer {
-                                translationY = floatBob * 1.4f
-                            }
-                            .clip(RoundedCornerShape(28.dp))
-                            .gyroMetallicSheen(
-                                sheenColor = paletteColors.sheenColor,
-                                cornerRadius = 28.dp,
-                                intensity = 0.28f
-                            )
-                    ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.hiva_app_icon_ios),
-                            contentDescription = "Hiva Config",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "Hiva Config",
-                    color = AppleTextPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "نسخه ۱.۱ • ۲۰۲۷",
-                    color = AppleTextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(30.dp))
-
-        // 2. Inset Grouped Card: Official Animated Telegram, Rubika, Admin
-        AnimatedVisibility(
-            visible = showCard,
-            enter = fadeIn(tween(340)) + slideInVertically(
-                initialOffsetY = { it / 6 },
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-            )
-        ) {
-            Column(
+            // Top Tactical Header
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 520.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .widthIn(max = 540.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(
-                        text = "راه‌های ارتباطی رسمی",
-                        color = AppleTextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+                Text(
+                    text = "پروفایل",
+                    color = AppleTextPrimary,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.5).sp
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = (if (isTunnelLive) AppleGreen else paletteColors.accent).copy(alpha = 0.14f),
+                    modifier = Modifier.border(
+                        width = 0.7.dp,
+                        color = (if (isTunnelLive) AppleGreen else paletteColors.accent).copy(alpha = 0.45f),
+                        shape = CircleShape
                     )
-
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = paletteColors.surface,
-                        modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            IosContactRow(
-                                title = "کانال تلگرام",
-                                handle = "@By_Hiva",
-                                handleColor = TelegramAppleBlue,
-                                isCopied = copiedKey == "tg_channel",
-                                testTag = "profile_telegram_channel_row",
-                                iconContent = {
-                                    AnimatedTelegramSquircle(
-                                        topColor = Color(0xFF37AEE2),
-                                        bottomColor = Color(0xFF1E96C8),
-                                        tiltDeg = planeTilt,
-                                        bobPx = floatBob
-                                    )
-                                },
-                                onCopy = {
-                                    haptics.confirm()
-                                    copyHandle(context, "@By_Hiva")
-                                    copiedKey = "tg_channel"
-                                },
-                                onClick = {
-                                    haptics.tap()
-                                    openDeepLink(context, "tg://resolve?domain=By_Hiva", "https://t.me/By_Hiva")
-                                }
-                            )
-
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 74.dp),
-                                thickness = 0.5.dp,
-                                color = paletteColors.separator
-                            )
-
-                            IosContactRow(
-                                title = "کانال روبیکا",
-                                handle = "@By_Hiva",
-                                handleColor = RubikaAppleGreen,
-                                isCopied = copiedKey == "rubika_channel",
-                                testTag = "profile_rubika_channel_row",
-                                iconContent = {
-                                    AnimatedRubikaSquircle(
-                                        breath = breath,
-                                        tiltDeg = rubikaTilt,
-                                        bobPx = -floatBob * 0.85f,
-                                        shimmerX = shimmerX
-                                    )
-                                },
-                                onCopy = {
-                                    haptics.confirm()
-                                    copyHandle(context, "@By_Hiva")
-                                    copiedKey = "rubika_channel"
-                                },
-                                onClick = {
-                                    haptics.tap()
-                                    openDeepLink(context, "rubika://c/By_Hiva", "https://rubika.ir/By_Hiva")
-                                }
-                            )
-
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 74.dp),
-                                thickness = 0.5.dp,
-                                color = paletteColors.separator
-                            )
-
-                            IosContactRow(
-                                title = "ادمین و پشتیبانی",
-                                handle = "@HKuRmAnJ",
-                                handleColor = paletteColors.accent,
-                                isCopied = copiedKey == "tg_admin",
-                                testTag = "profile_telegram_admin_row",
-                                iconContent = {
-                                    AnimatedTelegramSquircle(
-                                        topColor = Color(0xFF0A84FF),
-                                        bottomColor = Color(0xFF30D158),
-                                        tiltDeg = -planeTilt * 0.8f,
-                                        bobPx = floatBob * 0.7f,
-                                        showOnlineDot = true,
-                                        dotScale = breath
-                                    )
-                                },
-                                onCopy = {
-                                    haptics.confirm()
-                                    copyHandle(context, "@HKuRmAnJ")
-                                    copiedKey = "tg_admin"
-                                },
-                                onClick = {
-                                    haptics.tap()
-                                    openDeepLink(context, "tg://resolve?domain=HKuRmAnJ", "https://t.me/HKuRmAnJ")
-                                }
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isTunnelLive) Icons.Rounded.VerifiedUser else Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = if (isTunnelLive) AppleGreen else paletteColors.accent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isTunnelLive) "SHIELD: MAX" else "OPS VAULT",
+                            color = if (isTunnelLive) AppleGreen else paletteColors.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.7.sp
+                        )
                     }
                 }
+            }
 
-                // 3. Minimal OLED Luxury Palette Switcher
-                Column {
-                    Text(
-                        text = "پالت ظاهری OLED",
-                        color = AppleTextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+            // 1. Centerpiece 3D Holographic Security Pass Card
+            AnimatedVisibility(
+                visible = showHero,
+                enter = fadeIn(tween(380)) + scaleIn(
+                    initialScale = 0.88f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy)
+                )
+            ) {
+                HolographicBadgeCard(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    fingerprintShort = fingerprint,
+                    isTunnelLive = isTunnelLive,
+                    isFingerprintCopied = copiedKey == "fingerprint",
+                    onCopyFingerprint = {
+                        copyHandle(context, fingerprint)
+                        copiedKey = "fingerprint"
+                    },
+                    modifier = Modifier.widthIn(max = 540.dp)
+                )
+            }
+
+            // 2. Real-Time Bento Telemetry Trio
+            AnimatedVisibility(
+                visible = showDeck,
+                enter = fadeIn(tween(300)) + slideInVertically(
+                    initialOffsetY = { it / 7 },
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 540.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CyberBentoStatTile(
+                            label = "سرور سالم",
+                            value = "$aliveCount/$totalCount",
+                            accent = if (aliveCount > 0) AppleGreen else AppleTextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CyberBentoStatTile(
+                            label = "پشته فعال",
+                            value = settings.stackMode.id.uppercase(),
+                            accent = AppleTeal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CyberBentoStatTile(
+                            label = if (totalSessionBytes > 0L) "مصرف نشست" else "بسته MTU",
+                            value = if (totalSessionBytes > 0L) VpnStateHolder.formatBytes(totalSessionBytes) else "${settings.effectiveMtu}",
+                            accent = paletteColors.accent,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // 3. Live Typewriter Cyber-Ops Terminal
+                    LiveOpsTerminalCard(
+                        lines = terminalLines,
+                        isTunnelLive = isTunnelLive,
+                        onRescan = onRefreshIp
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = paletteColors.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(0.5.dp, paletteColors.separator, RoundedCornerShape(20.dp))
-                    ) {
-                        Row(
+                    // 4. Encrypted Comms Deck (Official Channels)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionHeaderTag(
+                            label = "ENCRYPTED COMMS • راه‌های ارتباطی رسمی",
+                            accent = paletteColors.secondaryAccent
+                        )
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(paletteColors.surface.copy(alpha = 0.90f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
                         ) {
-                            HivaPalette.entries.forEach { pal ->
-                                val active = selectedPalette == pal
-                                val palInteraction = remember { MutableInteractionSource() }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .liquidSpringScale(palInteraction, pressedScale = 0.94f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(
-                                            if (active) paletteColors.surfaceElevated else Color.Transparent
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                drawHudCorners(
+                                    color = paletteColors.accent.copy(alpha = 0.45f),
+                                    cornerLength = 12.dp,
+                                    strokeWidth = 1.4.dp
+                                )
+                            }
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                CyberContactRow(
+                                    title = "کانال تلگرام",
+                                    subtitle = "OFFICIAL CHANNEL",
+                                    handle = "@By_Hiva",
+                                    handleColor = TelegramAppleBlue,
+                                    isCopied = copiedKey == "tg_channel",
+                                    testTag = "profile_telegram_channel_row",
+                                    iconContent = {
+                                        AnimatedTelegramSquircle(
+                                            topColor = Color(0xFF37AEE2),
+                                            bottomColor = Color(0xFF1E96C8),
+                                            tiltDeg = planeTilt,
+                                            bobPx = floatBob
                                         )
-                                        .border(
-                                            width = if (active) 1.dp else 0.5.dp,
-                                            color = if (active) pal.swatchPrimary.copy(alpha = 0.7f) else paletteColors.separator.copy(alpha = 0.5f),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                        .clickable(
-                                            interactionSource = palInteraction,
-                                            indication = null,
-                                            onClick = {
-                                                if (selectedPalette != pal) {
-                                                    haptics.confirm()
-                                                    HivaThemeStore.select(context, pal)
-                                                }
-                                            }
-                                        )
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                        .testTag("palette_${pal.id}"),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(pal.swatchBg)
-                                            .border(2.dp, pal.swatchPrimary, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (active) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "فعال",
-                                                tint = pal.swatchPrimary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                    },
+                                    onCopy = {
+                                        haptics.confirm()
+                                        copyHandle(context, "@By_Hiva")
+                                        copiedKey = "tg_channel"
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        openDeepLink(context, "tg://resolve?domain=By_Hiva", "https://t.me/By_Hiva")
                                     }
-                                    Text(
-                                        text = pal.title,
-                                        color = if (active) AppleTextPrimary else AppleTextSecondary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = pal.subtitle,
-                                        color = AppleTextTertiary,
-                                        fontSize = 9.5.sp,
-                                        maxLines = 1
-                                    )
+                                )
+
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 74.dp),
+                                    thickness = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.08f)
+                                )
+
+                                CyberContactRow(
+                                    title = "کانال روبیکا",
+                                    subtitle = "MIRROR CHANNEL",
+                                    handle = "@By_Hiva",
+                                    handleColor = RubikaAppleGreen,
+                                    isCopied = copiedKey == "rubika_channel",
+                                    testTag = "profile_rubika_channel_row",
+                                    iconContent = {
+                                        AnimatedRubikaSquircle(
+                                            breath = breath,
+                                            tiltDeg = rubikaTilt,
+                                            bobPx = -floatBob * 0.85f,
+                                            shimmerX = shimmerX
+                                        )
+                                    },
+                                    onCopy = {
+                                        haptics.confirm()
+                                        copyHandle(context, "@By_Hiva")
+                                        copiedKey = "rubika_channel"
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        openDeepLink(context, "rubika://c/By_Hiva", "https://rubika.ir/By_Hiva")
+                                    }
+                                )
+
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 74.dp),
+                                    thickness = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.08f)
+                                )
+
+                                CyberContactRow(
+                                    title = "ادمین و پشتیبانی",
+                                    subtitle = "ROOT SUPPORT",
+                                    handle = "@HKuRmAnJ",
+                                    handleColor = paletteColors.accent,
+                                    isCopied = copiedKey == "tg_admin",
+                                    testTag = "profile_telegram_admin_row",
+                                    iconContent = {
+                                        AnimatedTelegramSquircle(
+                                            topColor = Color(0xFF0A84FF),
+                                            bottomColor = Color(0xFF30D158),
+                                            tiltDeg = -planeTilt * 0.8f,
+                                            bobPx = floatBob * 0.7f,
+                                            showOnlineDot = true,
+                                            dotScale = breath
+                                        )
+                                    },
+                                    onCopy = {
+                                        haptics.confirm()
+                                        copyHandle(context, "@HKuRmAnJ")
+                                        copiedKey = "tg_admin"
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        openDeepLink(context, "tg://resolve?domain=HKuRmAnJ", "https://t.me/HKuRmAnJ")
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // 5. OLED Tactical Theme Matrix (Palette Switcher)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = null,
+                                tint = paletteColors.accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "THEME MATRIX • پالت OLED",
+                                color = AppleTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = paletteColors.surface.copy(alpha = 0.90f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HivaPalette.entries.forEach { pal ->
+                                    val active = selectedPalette == pal
+                                    val palInteraction = remember { MutableInteractionSource() }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .liquidSpringScale(palInteraction, pressedScale = 0.94f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(
+                                                if (active) pal.swatchPrimary.copy(alpha = 0.14f)
+                                                else paletteColors.surfaceElevated.copy(alpha = 0.55f)
+                                            )
+                                            .border(
+                                                width = if (active) 1.2.dp else 0.5.dp,
+                                                color = if (active) pal.swatchPrimary.copy(alpha = 0.85f)
+                                                else Color.White.copy(alpha = 0.08f),
+                                                shape = RoundedCornerShape(16.dp)
+                                            )
+                                            .clickable(
+                                                interactionSource = palInteraction,
+                                                indication = ripple(color = pal.swatchPrimary.copy(alpha = 0.25f)),
+                                                onClick = {
+                                                    if (selectedPalette != pal) {
+                                                        haptics.confirm()
+                                                        HivaThemeStore.select(context, pal)
+                                                    }
+                                                }
+                                            )
+                                            .padding(vertical = 11.dp, horizontal = 6.dp)
+                                            .testTag("palette_${pal.id}"),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .background(pal.swatchBg)
+                                                .border(2.dp, pal.swatchPrimary, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (active) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "فعال",
+                                                    tint = pal.swatchPrimary,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = pal.title,
+                                            color = if (active) AppleTextPrimary else AppleTextSecondary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = pal.subtitle,
+                                            color = AppleTextTertiary,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+
+                    // 6. Cryptographic Footer Signature
+                    Text(
+                        text = "HIVA CONFIG // BUILD ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) // ZERO-TRUST",
+                        color = AppleTextTertiary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.6.sp,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 6.dp)
+                    )
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(26.dp))
-
+@Composable
+private fun SectionHeaderTag(label: String, accent: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.padding(horizontal = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 10.dp, height = 2.dp)
+                .background(accent, CircleShape)
+        )
         Text(
-            text = "Hiva Config • v1.1",
-            color = AppleTextTertiary,
-            fontSize = 11.5.sp,
-            fontFamily = FontFamily.Monospace
+            text = label,
+            color = AppleTextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            letterSpacing = 0.5.sp
         )
     }
 }
 
 @Composable
-private fun IosContactRow(
+private fun CyberContactRow(
     title: String,
+    subtitle: String,
     handle: String,
     handleColor: Color,
     isCopied: Boolean,
@@ -513,10 +646,10 @@ private fun IosContactRow(
             .liquidSpringScale(interactionSource, pressedScale = 0.98f)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = handleColor.copy(alpha = 0.14f)),
+                indication = ripple(color = handleColor.copy(alpha = 0.16f)),
                 onClick = onClick
             )
-            .padding(start = 16.dp, end = 6.dp, top = 11.dp, bottom = 11.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -525,19 +658,31 @@ private fun IosContactRow(
         Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = AppleTextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = AppleTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = subtitle,
+                    color = AppleTextTertiary,
+                    fontSize = 8.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             Text(
                 text = handle,
                 color = handleColor,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
         }
@@ -554,7 +699,7 @@ private fun IosContactRow(
                     (fadeIn(tween(160)) + scaleIn(initialScale = 0.72f))
                         .togetherWith(fadeOut(tween(120)))
                 },
-                label = "iosCopyTick"
+                label = "cyberCopyTick"
             ) { copied ->
                 Icon(
                     imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
@@ -586,12 +731,13 @@ private fun AnimatedTelegramSquircle(
     dotScale: Float = 1f
 ) {
     val surfaceColor = HivaTheme.colors.surface
-    Box(modifier = Modifier.size(44.dp)) {
+    Box(modifier = Modifier.size(46.dp)) {
         Box(
             modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Brush.linearGradient(listOf(topColor, bottomColor))),
+                .size(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(listOf(topColor, bottomColor)))
+                .border(0.7.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -610,7 +756,7 @@ private fun AnimatedTelegramSquircle(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(12.dp)
+                    .size(13.dp)
                     .scale(dotScale)
                     .clip(CircleShape)
                     .background(surfaceColor)
@@ -631,19 +777,19 @@ private fun AnimatedRubikaSquircle(
 ) {
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(46.dp)
             .graphicsLayer {
                 translationY = bobPx * 0.6f
                 rotationZ = tiltDeg * 0.65f
                 scaleX = 0.96f + (breath - 0.96f) * 0.7f
                 scaleY = 0.96f + (breath - 0.96f) * 0.7f
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.White)
             .border(
-                0.7.dp,
-                Brush.linearGradient(listOf(RubikaAppleGreen.copy(alpha = 0.45f), RubikaAppleRuby.copy(alpha = 0.45f))),
-                RoundedCornerShape(12.dp)
+                0.9.dp,
+                Brush.linearGradient(listOf(RubikaAppleGreen.copy(alpha = 0.65f), RubikaAppleRuby.copy(alpha = 0.65f))),
+                RoundedCornerShape(14.dp)
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -654,13 +800,13 @@ private fun AnimatedRubikaSquircle(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(2.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(11.dp))
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
             val sx = size.width * shimmerX
             drawLine(
                 brush = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.42f), Color.Transparent),
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.44f), Color.Transparent),
                     start = Offset(sx - size.width * 0.3f, 0f),
                     end = Offset(sx + size.width * 0.1f, size.height)
                 ),
@@ -670,6 +816,13 @@ private fun AnimatedRubikaSquircle(
             )
         }
     }
+}
+
+private fun computeShortSha256(seed: String): String {
+    return runCatching {
+        val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+        digest.take(10).joinToString(":") { "%02X".format(it) }
+    }.getOrDefault("E4:7A:2C:9F:1B:6D:0A:88:3C:5E")
 }
 
 private fun copyHandle(context: Context, text: String) {

@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.confighub.vpxzrk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 18
-    versionName = "3.0"
+    versionCode = 19
+    versionName = "3.1"
 
     ndk {
       abiFilters += listOf("arm64-v8a")

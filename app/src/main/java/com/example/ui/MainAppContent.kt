@@ -551,7 +551,14 @@ fun MainAppContent(
                         )
                         AppTab.EXTRACTOR -> ExtractorScreen(viewModel = viewModel)
                         AppTab.DIAGNOSTICS -> NetworkDiagnosticScreen(viewModel = viewModel)
-                        AppTab.COMMUNITY -> CommunityProfileScreen()
+                        AppTab.COMMUNITY -> CommunityProfileScreen(
+                            telemetry = vpnTelemetry,
+                            settings = vpnSettings,
+                            myIpInfo = myIpInfo,
+                            aliveCount = aliveCount,
+                            totalCount = configs.size,
+                            onRefreshIp = { viewModel.fetchMyIp() }
+                        )
                     }
                 }
             }
