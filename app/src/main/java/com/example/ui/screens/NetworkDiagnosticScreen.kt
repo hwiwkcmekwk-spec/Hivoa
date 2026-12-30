@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,35 +63,52 @@ import com.example.network.IpGeoResolver
 import com.example.network.PingResult
 import com.example.network.PingTester
 import com.example.ui.ConfigHubViewModel
+import com.example.ui.components.DnsRaceBattleCard
+import com.example.ui.components.DnsRaceTarget
 import com.example.ui.components.InteractiveLatencySparkline
 import com.example.ui.components.InteractiveWireframeGlobe
 import com.example.ui.components.IpStatusSkeleton
+import com.example.ui.components.JitterOscilloscopeResult
+import com.example.ui.components.JitterProbeSummary
 import com.example.ui.components.LuxuryButton
 import com.example.ui.components.LuxuryOutlinedButton
+import com.example.ui.components.MatrixGlyphRainBackdrop
 import com.example.ui.components.ScrambleNumberText
 import com.example.ui.components.ScrambleText
+import com.example.ui.components.SocThreatSonarRadar
 import com.example.ui.components.SparklineServerPoint
+import com.example.ui.components.drawHudCorners
 import com.example.ui.components.gyroMetallicSheen
 import com.example.ui.components.liquidSpringScale
 import com.example.ui.components.rememberLuxuryHaptics
 import com.example.ui.theme.AppleGreen
 import com.example.ui.theme.AppleOrange
 import com.example.ui.theme.AppleRed
+import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.GeminiPurple
 import com.example.ui.theme.HivaTheme
 import com.example.util.OperatorUtils
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
- * iOS 26 / Liquid Glass Network Diagnostic Screen upgraded with:
- * - Interactive 3D Wireframe Globe plotting real resolved countries & connection arcs
- * - Interactive drag-scrubbable Live Latency Sparkline with Liquid Glass tooltip & haptic ticks
- * - Shimmer IP status skeleton placeholder while loading
- * - Cryptographic Scramble IP & numeric latency readouts
- * - Gyroscope metallic sheen & dynamic OLED palette support
+ * Dream-grade SOC Cyber-Radar & Deep Telemetry Lab (`تست شبکه` v3.2).
+ *
+ * Features 100% real network diagnostics:
+ * - Subtle Matrix/Grid cyber atmosphere matching the Profile Vault
+ * - Interactive 3D Dot-Matrix Wireframe Globe framed with HUD reticles
+ * - Tactical SOC Sonar Radar plotting real servers by latency ring
+ * - Live Operator & Exit IP Vault Card
+ * - Concurrent Global DNS Race Arena (Cloudflare, Google, Quad9, OpenDNS, Gemini API)
+ * - Latency Spectrum Bento Grid + scrubbable sparkline
+ * - Advanced Host/Port Lab with real TCP, RealDelay, AND 3-Sample Jitter + Packet Loss Oscilloscope
  */
 @Composable
 fun NetworkDiagnosticScreen(
@@ -99,6 +119,7 @@ fun NetworkDiagnosticScreen(
     val haptics = rememberLuxuryHaptics()
     val myIpInfo by viewModel.myIpInfo.collectAsState()
     val configs by viewModel.configs.collectAsState()
+    val isTestingPing by viewModel.isTestingPing.collectAsState()
     val scope = rememberCoroutineScope()
 
     var testHost by remember { mutableStateOf("1.1.1.1") }
@@ -107,6 +128,20 @@ fun NetworkDiagnosticScreen(
     var customTestResult by remember { mutableStateOf<PingResult?>(null) }
     var customHostLocation by remember { mutableStateOf<String?>(null) }
     var customTestType by remember { mutableStateOf("TCP") }
+    var jitterSummary by remember { mutableStateOf<JitterProbeSummary?>(null) }
+
+    var isDnsRacing by remember { mutableStateOf(false) }
+    var dnsRaceTargets by remember {
+        mutableStateOf(
+            listOf(
+                DnsRaceTarget("Cloudflare", "1.1.1.1", AppleOrange),
+                DnsRaceTarget("Google", "8.8.8.8", AppleTeal),
+                DnsRaceTarget("Quad9", "9.9.9.9", AppleGreen),
+                DnsRaceTarget("OpenDNS", "208.67.222.222", Color(0xFF64A8FF)),
+                DnsRaceTarget("Gemini AI", "generativelanguage.googleapis.com", GeminiPurple)
+            )
+        )
+    }
 
     val aliveConfigs = remember(configs) { configs.filter { it.isAlive && it.pingMs > 0 } }
     val excellentCount = aliveConfigs.count { it.pingMs in 1..250 }
@@ -126,379 +161,517 @@ fun NetworkDiagnosticScreen(
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp)
-    ) {
-        // Authentic iOS Large Title Header
-        item {
-            Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
-                Text(
-                    text = "تست شبکه",
-                    color = AppleTextPrimary,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp
-                )
-                Text(
-                    text = "کره زنده سرورها، IP واقعی و تحلیل تاخیر",
-                    color = AppleTextSecondary,
-                    fontSize = 13.sp
-                )
+    fun startDnsRace() {
+        if (isDnsRacing) return
+        isDnsRacing = true
+        dnsRaceTargets = dnsRaceTargets.map { it.copy(latencyMs = -1L, status = "در حال تست...") }
+        scope.launch {
+            val updated = coroutineScope {
+                dnsRaceTargets.map { t ->
+                    async {
+                        val res = PingTester.testTcpPing(t.host, 443, timeoutMs = 2400)
+                        if (res.isAlive && res.latencyMs > 0) {
+                            t.copy(latencyMs = res.latencyMs, status = "${res.latencyMs} ms")
+                        } else {
+                            t.copy(latencyMs = -1L, status = res.detail.ifBlank { "تایم‌اوت" })
+                        }
+                    }
+                }.awaitAll()
             }
+            dnsRaceTargets = updated.sortedBy { if (it.latencyMs > 0) it.latencyMs else Long.MAX_VALUE }
+            if (updated.any { it.latencyMs > 0 }) haptics.confirm() else haptics.reject()
+            isDnsRacing = false
         }
+    }
 
-        // Section 1: Interactive 3D Dot-Matrix Wireframe Globe
-        item {
-            InteractiveWireframeGlobe(
-                configs = configs,
-                myIpInfo = myIpInfo
-            )
-        }
-
-        // Section 2: Calm iOS IP & Connection Card (with Shimmer Skeleton + Scramble IP)
-        item {
-            NetworkStatusHeroCard(
-                myIpInfo = myIpInfo,
-                onRefresh = {
-                    haptics.tick()
-                    viewModel.fetchMyIp()
+    fun runJitterProbe() {
+        val port = testPort.toIntOrNull() ?: 443
+        val host = testHost.trim()
+        if (host.isBlank()) return
+        isCustomTesting = true
+        customTestType = "Jitter"
+        customTestResult = null
+        jitterSummary = null
+        customHostLocation = null
+        scope.launch {
+            val samples = mutableListOf<Long>()
+            for (i in 0 until 3) {
+                val res = PingTester.testTcpPing(host, port, timeoutMs = 2200)
+                samples.add(if (res.isAlive && res.latencyMs > 0) res.latencyMs else -1L)
+                if (i < 2) delay(160L)
+            }
+            val valid = samples.filter { it > 0 }
+            val loss = (((3 - valid.size).toFloat() / 3f) * 100f).toInt()
+            val avg = if (valid.isNotEmpty()) valid.average().toLong() else -1L
+            val min = valid.minOrNull() ?: -1L
+            val max = valid.maxOrNull() ?: -1L
+            val jitter = if (valid.size >= 2) {
+                var sumDiff = 0L
+                for (i in 1 until valid.size) {
+                    sumDiff += abs(valid[i] - valid[i - 1])
                 }
-            )
-        }
+                sumDiff / (valid.size - 1)
+            } else if (valid.size == 1) 0L else -1L
 
-        // Section 3: Latency Spectrum + Interactive Scrubbable Sparkline
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            jitterSummary = JitterProbeSummary(
+                samplesMs = samples,
+                avgMs = avg,
+                minMs = min,
+                maxMs = max,
+                jitterMs = jitter,
+                lossPercent = loss
+            )
+            if (valid.isNotEmpty()) haptics.confirm() else haptics.reject()
+            try {
+                val loc = IpGeoResolver.resolveLocationForIp(host)
+                customHostLocation = "${loc.flagEmoji} ${loc.countryName}" +
+                    if (loc.city.isNotBlank()) " • ${loc.city}" else ""
+            } catch (_: Exception) {}
+            isCustomTesting = false
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Subtle cyber atmosphere behind diagnostic console
+        MatrixGlyphRainBackdrop(
+            accentColor = paletteColors.accent,
+            secondaryColor = AppleTeal,
+            modifier = Modifier.alpha(0.55f)
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 114.dp)
+        ) {
+            // Header
+            item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "طیف کیفیت سرورها",
-                        color = AppleTextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "کل: ${configs.size} سرور",
-                        color = AppleTextTertiary,
-                        fontSize = 12.sp
-                    )
-                }
+                    Column {
+                        Text(
+                            text = "تست شبکه",
+                            color = AppleTextPrimary,
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-0.6).sp
+                        )
+                        Text(
+                            text = "رادار زنده، مسابقه DNS و تحلیل Jitter واقعی",
+                            color = AppleTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
 
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(0.5.dp, paletteColors.separator, RoundedCornerShape(22.dp)),
-                    color = paletteColors.surface
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = AppleTeal.copy(alpha = 0.14f),
+                        modifier = Modifier.border(0.7.dp, AppleTeal.copy(alpha = 0.45f), CircleShape)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            AppleQualityCell("عالی (<250ms)", "$excellentCount", AppleGreen, Modifier.weight(1f))
-                            AppleQualityCell("خوب (250-500)", "$goodCount", paletteColors.accent, Modifier.weight(1f))
-                            AppleQualityCell("متوسط (>500)", "$mediumCount", AppleOrange, Modifier.weight(1f))
-                            AppleQualityCell("قطعی", "$deadCount", AppleRed, Modifier.weight(1f))
+                            Icon(
+                                imageVector = Icons.Rounded.Radar,
+                                contentDescription = null,
+                                tint = AppleTeal,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "SOC // LAB",
+                                color = AppleTeal,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
                         }
+                    }
+                }
+            }
 
-                        InteractiveLatencySparkline(points = sparklinePoints)
+            // Section 1: Tactical SOC Sonar Radar
+            item {
+                SocThreatSonarRadar(
+                    configs = configs,
+                    isScanning = isTestingPing,
+                    geminiCount = geminiCount,
+                    onRunQuickScan = { viewModel.testAllTcpPings() }
+                )
+            }
 
-                        if (geminiCount > 0) {
+            // Section 2: Interactive 3D Dot-Matrix Wireframe Globe framed with HUD corners
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .border(0.7.dp, paletteColors.accent.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
+                ) {
+                    InteractiveWireframeGlobe(
+                        configs = configs,
+                        myIpInfo = myIpInfo
+                    )
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawHudCorners(
+                            color = paletteColors.accent.copy(alpha = 0.55f),
+                            cornerLength = 12.dp,
+                            strokeWidth = 1.4.dp
+                        )
+                    }
+                }
+            }
+
+            // Section 3: Live Operator & Exit IP Vault Card
+            item {
+                NetworkStatusHeroCard(
+                    myIpInfo = myIpInfo,
+                    onRefresh = {
+                        haptics.tick()
+                        viewModel.fetchMyIp()
+                    }
+                )
+            }
+
+            // Section 4: Global DNS Race Arena
+            item {
+                DnsRaceBattleCard(
+                    targets = dnsRaceTargets,
+                    isRacing = isDnsRacing,
+                    onStartRace = { startDnsRace() }
+                )
+            }
+
+            // Section 5: Latency Spectrum + Interactive Scrubbable Sparkline
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "طیف کیفیت سرورها",
+                            color = AppleTextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "کل: ${configs.size} سرور",
+                            color = AppleTextTertiary,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(paletteColors.surface.copy(alpha = 0.92f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(GeminiPurple.copy(alpha = 0.12f))
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = GeminiPurple,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "سرورهای سازگار با Gemini AI",
-                                        color = AppleTextPrimary,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium
+                                AppleQualityCell("عالی <250", "$excellentCount", AppleGreen, Modifier.weight(1f))
+                                AppleQualityCell("خوب <500", "$goodCount", AppleTeal, Modifier.weight(1f))
+                                AppleQualityCell("متوسط", "$mediumCount", AppleOrange, Modifier.weight(1f))
+                                AppleQualityCell("قطعی", "$deadCount", AppleRed, Modifier.weight(1f))
+                            }
+
+                            InteractiveLatencySparkline(points = sparklinePoints)
+
+                            if (geminiCount > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(GeminiPurple.copy(alpha = 0.14f))
+                                        .border(0.5.dp, GeminiPurple.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = GeminiPurple,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "سرورهای سازگار با Gemini AI",
+                                            color = AppleTextPrimary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                    ScrambleNumberText(
+                                        text = "$geminiCount سرور",
+                                        color = GeminiPurple,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Default
                                     )
                                 }
-                                ScrambleNumberText(
-                                    text = "$geminiCount سرور",
-                                    color = GeminiPurple,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Default
-                                )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Section 4: Quick DNS Benchmark Chips
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "انتخاب سریع سرور DNS",
-                    color = AppleTextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
+            // Section 6: Advanced Host, Port & Jitter Lab
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "آزمایشگاه پورت، تاخیر واقعی و Jitter",
+                        color = AppleTextSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DnsQuickChip(
-                        name = "Cloudflare",
-                        host = "1.1.1.1",
-                        isSelected = testHost == "1.1.1.1",
-                        onClick = {
-                            haptics.tick()
-                            testHost = "1.1.1.1"
-                            testPort = "443"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DnsQuickChip(
-                        name = "Google",
-                        host = "8.8.8.8",
-                        isSelected = testHost == "8.8.8.8",
-                        onClick = {
-                            haptics.tick()
-                            testHost = "8.8.8.8"
-                            testPort = "443"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DnsQuickChip(
-                        name = "Quad9",
-                        host = "9.9.9.9",
-                        isSelected = testHost == "9.9.9.9",
-                        onClick = {
-                            haptics.tick()
-                            testHost = "9.9.9.9"
-                            testPort = "443"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    DnsQuickChip(
-                        name = "Gemini",
-                        host = "generativelanguage.googleapis.com",
-                        isSelected = testHost == "generativelanguage.googleapis.com",
-                        onClick = {
-                            haptics.tick()
-                            testHost = "generativelanguage.googleapis.com"
-                            testPort = "443"
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-
-        // Section 5: Host & Port Lab
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "آزمایشگاه پورت و هاست",
-                    color = AppleTextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .border(0.5.dp, paletteColors.separator, RoundedCornerShape(22.dp)),
-                    color = paletteColors.surface
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = testHost,
-                                onValueChange = { testHost = it },
-                                label = { Text("سرور / دامنه", color = AppleTextTertiary, fontSize = 11.5.sp) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = paletteColors.accent,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedContainerColor = paletteColors.surfaceElevated,
-                                    unfocusedContainerColor = paletteColors.surfaceElevated,
-                                    focusedTextColor = AppleTextPrimary,
-                                    unfocusedTextColor = AppleTextPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(2.2f)
-                                    .testTag("custom_test_host_input")
-                            )
+                        DnsQuickChip("Cloudflare", "1.1.1.1", testHost == "1.1.1.1", {
+                            haptics.tick(); testHost = "1.1.1.1"; testPort = "443"
+                        }, Modifier.weight(1f))
+                        DnsQuickChip("Google", "8.8.8.8", testHost == "8.8.8.8", {
+                            haptics.tick(); testHost = "8.8.8.8"; testPort = "443"
+                        }, Modifier.weight(1f))
+                        DnsQuickChip("Quad9", "9.9.9.9", testHost == "9.9.9.9", {
+                            haptics.tick(); testHost = "9.9.9.9"; testPort = "443"
+                        }, Modifier.weight(1f))
+                        DnsQuickChip("Gemini", "generativelanguage.googleapis.com", testHost == "generativelanguage.googleapis.com", {
+                            haptics.tick(); testHost = "generativelanguage.googleapis.com"; testPort = "443"
+                        }, Modifier.weight(1f))
+                    }
 
-                            OutlinedTextField(
-                                value = testPort,
-                                onValueChange = { testPort = it },
-                                label = { Text("پورت", color = AppleTextTertiary, fontSize = 11.5.sp) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = paletteColors.accent,
-                                    unfocusedBorderColor = Color.Transparent,
-                                    focusedContainerColor = paletteColors.surfaceElevated,
-                                    unfocusedContainerColor = paletteColors.surfaceElevated,
-                                    focusedTextColor = AppleTextPrimary,
-                                    unfocusedTextColor = AppleTextPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("custom_test_port_input")
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(paletteColors.surface.copy(alpha = 0.92f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                    ) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawHudCorners(
+                                color = paletteColors.accent.copy(alpha = 0.42f),
+                                cornerLength = 12.dp,
+                                strokeWidth = 1.4.dp
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            LuxuryButton(
-                                text = if (isCustomTesting && customTestType == "TCP") "در حال تست..." else "تست TCP سریع",
-                                onClick = {
-                                    val port = testPort.toIntOrNull() ?: 443
-                                    isCustomTesting = true
-                                    customTestType = "TCP"
-                                    customTestResult = null
-                                    customHostLocation = null
-                                    scope.launch {
-                                        val res = PingTester.testTcpPing(testHost.trim(), port)
-                                        customTestResult = res
-                                        if (res.isAlive) haptics.confirm() else haptics.reject()
-                                        try {
-                                            val loc = IpGeoResolver.resolveLocationForIp(testHost.trim())
-                                            customHostLocation = "${loc.flagEmoji} ${loc.countryName}" +
-                                                if (loc.city.isNotBlank()) " • ${loc.city}" else ""
-                                        } catch (_: Exception) {}
-                                        isCustomTesting = false
-                                    }
-                                },
-                                enabled = !isCustomTesting && testHost.isNotBlank(),
-                                containerColor = paletteColors.accent,
-                                contentColor = paletteColors.onAccent,
-                                height = 46.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("run_custom_tcp_test")
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = testHost,
+                                    onValueChange = { testHost = it },
+                                    label = { Text("سرور / دامنه", color = AppleTextTertiary, fontSize = 11.5.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = paletteColors.accent,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = paletteColors.surfaceElevated,
+                                        unfocusedContainerColor = paletteColors.surfaceElevated,
+                                        focusedTextColor = AppleTextPrimary,
+                                        unfocusedTextColor = AppleTextPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(2.2f)
+                                        .testTag("custom_test_host_input")
+                                )
 
+                                OutlinedTextField(
+                                    value = testPort,
+                                    onValueChange = { testPort = it },
+                                    label = { Text("پورت", color = AppleTextTertiary, fontSize = 11.5.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = paletteColors.accent,
+                                        unfocusedBorderColor = Color.Transparent,
+                                        focusedContainerColor = paletteColors.surfaceElevated,
+                                        unfocusedContainerColor = paletteColors.surfaceElevated,
+                                        focusedTextColor = AppleTextPrimary,
+                                        unfocusedTextColor = AppleTextPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("custom_test_port_input")
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LuxuryButton(
+                                    text = if (isCustomTesting && customTestType == "TCP") "در حال تست..." else "TCP سریع",
+                                    onClick = {
+                                        val port = testPort.toIntOrNull() ?: 443
+                                        isCustomTesting = true
+                                        customTestType = "TCP"
+                                        customTestResult = null
+                                        jitterSummary = null
+                                        customHostLocation = null
+                                        scope.launch {
+                                            val res = PingTester.testTcpPing(testHost.trim(), port)
+                                            customTestResult = res
+                                            if (res.isAlive) haptics.confirm() else haptics.reject()
+                                            try {
+                                                val loc = IpGeoResolver.resolveLocationForIp(testHost.trim())
+                                                customHostLocation = "${loc.flagEmoji} ${loc.countryName}" +
+                                                    if (loc.city.isNotBlank()) " • ${loc.city}" else ""
+                                            } catch (_: Exception) {}
+                                            isCustomTesting = false
+                                        }
+                                    },
+                                    enabled = !isCustomTesting && testHost.isNotBlank(),
+                                    containerColor = paletteColors.accent,
+                                    contentColor = paletteColors.onAccent,
+                                    height = 46.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("run_custom_tcp_test")
+                                )
+
+                                LuxuryOutlinedButton(
+                                    text = if (isCustomTesting && customTestType == "RealDelay") "سنجش..." else "تاخیر واقعی",
+                                    onClick = {
+                                        val port = testPort.toIntOrNull() ?: 443
+                                        isCustomTesting = true
+                                        customTestType = "RealDelay"
+                                        customTestResult = null
+                                        jitterSummary = null
+                                        customHostLocation = null
+                                        scope.launch {
+                                            val res = PingTester.testRealDelay(testHost.trim(), port)
+                                            customTestResult = res
+                                            if (res.isAlive) haptics.confirm() else haptics.reject()
+                                            try {
+                                                val loc = IpGeoResolver.resolveLocationForIp(testHost.trim())
+                                                customHostLocation = "${loc.flagEmoji} ${loc.countryName}" +
+                                                    if (loc.city.isNotBlank()) " • ${loc.city}" else ""
+                                            } catch (_: Exception) {}
+                                            isCustomTesting = false
+                                        }
+                                    },
+                                    enabled = !isCustomTesting && testHost.isNotBlank(),
+                                    accentColor = AppleGreen,
+                                    height = 46.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("run_custom_real_delay_test")
+                                )
+                            }
+
+                            // 3-Sample Jitter & Packet Loss Trigger
                             LuxuryOutlinedButton(
-                                text = if (isCustomTesting && customTestType == "RealDelay") "در حال سنجش..." else "تاخیر واقعی",
-                                onClick = {
-                                    val port = testPort.toIntOrNull() ?: 443
-                                    isCustomTesting = true
-                                    customTestType = "RealDelay"
-                                    customTestResult = null
-                                    customHostLocation = null
-                                    scope.launch {
-                                        val res = PingTester.testRealDelay(testHost.trim(), port)
-                                        customTestResult = res
-                                        if (res.isAlive) haptics.confirm() else haptics.reject()
-                                        try {
-                                            val loc = IpGeoResolver.resolveLocationForIp(testHost.trim())
-                                            customHostLocation = "${loc.flagEmoji} ${loc.countryName}" +
-                                                if (loc.city.isNotBlank()) " • ${loc.city}" else ""
-                                        } catch (_: Exception) {}
-                                        isCustomTesting = false
-                                    }
-                                },
+                                text = if (isCustomTesting && customTestType == "Jitter") "در حال ارسال ۳ پالس..." else "تست Jitter و Packet Loss (۳ پالس)",
+                                onClick = { runJitterProbe() },
+                                icon = Icons.Rounded.GraphicEq,
                                 enabled = !isCustomTesting && testHost.isNotBlank(),
-                                accentColor = AppleGreen,
+                                accentColor = AppleTeal,
                                 height = 46.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("run_custom_real_delay_test")
-                            )
-                        }
-
-                        customTestResult?.let { res ->
-                            val isAlive = res.isAlive
-                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(paletteColors.surfaceElevated)
-                                    .border(
-                                        0.5.dp,
-                                        if (isAlive) AppleGreen.copy(alpha = 0.45f) else AppleRed.copy(alpha = 0.45f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    .testTag("run_custom_jitter_test")
+                            )
+
+                            jitterSummary?.let { summary ->
+                                JitterOscilloscopeResult(summary = summary)
+                            }
+
+                            customTestResult?.let { res ->
+                                val isAlive = res.isAlive
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(paletteColors.surfaceElevated)
+                                        .border(
+                                            0.6.dp,
+                                            if (isAlive) AppleGreen.copy(alpha = 0.5f) else AppleRed.copy(alpha = 0.5f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isAlive) AppleGreen else AppleRed)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isAlive) AppleGreen else AppleRed)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isAlive) "پورت باز است ($customTestType)" else res.detail.ifBlank { "پورت پاسخ نداد" },
+                                                color = if (isAlive) AppleGreen else AppleRed,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        if (isAlive) {
+                                            ScrambleNumberText(
+                                                text = "${res.latencyMs} ms",
+                                                color = AppleGreen,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    customHostLocation?.let { loc ->
                                         Text(
-                                            text = if (isAlive) "پورت باز است ($customTestType)" else "پورت پاسخ نداد",
-                                            color = if (isAlive) AppleGreen else AppleRed,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-
-                                    if (isAlive) {
-                                        ScrambleNumberText(
-                                            text = "${res.latencyMs} ms",
-                                            color = AppleGreen,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
+                                            text = "موقعیت سرور: $loc",
+                                            color = AppleTextSecondary,
+                                            fontSize = 12.sp
                                         )
                                     }
                                 }
+                            }
 
-                                customHostLocation?.let { loc ->
-                                    Text(
-                                        text = "موقعیت سرور: $loc",
-                                        color = AppleTextSecondary,
-                                        fontSize = 12.sp
-                                    )
-                                }
+                            if (jitterSummary != null && customHostLocation != null) {
+                                Text(
+                                    text = "موقعیت هدف: $customHostLocation",
+                                    color = AppleTextSecondary,
+                                    fontSize = 11.5.sp
+                                )
                             }
                         }
                     }
@@ -525,17 +698,26 @@ private fun NetworkStatusHeroCard(
         label = "pulseWave"
     )
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .gyroMetallicSheen(
                 sheenColor = paletteColors.sheenColor,
                 cornerRadius = 22.dp,
-                intensity = 0.14f
-            ),
-        color = paletteColors.surface
+                intensity = 0.16f
+            )
+            .background(paletteColors.surface.copy(alpha = 0.92f))
+            .border(0.7.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
     ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawHudCorners(
+                color = paletteColors.accent.copy(alpha = 0.42f),
+                cornerLength = 12.dp,
+                strokeWidth = 1.4.dp
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -558,7 +740,7 @@ private fun NetworkStatusHeroCard(
                         Canvas(modifier = Modifier.size(40.dp)) {
                             val r = size.minDimension / 2f
                             drawCircle(
-                                color = paletteColors.accent.copy(alpha = 0.35f * (1f - wave)),
+                                color = paletteColors.accent.copy(alpha = 0.42f * (1f - wave)),
                                 radius = r * wave,
                                 style = Stroke(width = 1.6.dp.toPx())
                             )
@@ -573,13 +755,13 @@ private fun NetworkStatusHeroCard(
                         Text(
                             text = "وضعیت لحظه‌ای اتصال",
                             color = AppleTextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "شناسایی خودکار اپراتور و IP واقعی",
                             color = AppleTextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 11.5.sp
                         )
                     }
                 }
@@ -611,7 +793,7 @@ private fun NetworkStatusHeroCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(paletteColors.surfaceElevated)
+                        .background(paletteColors.surfaceElevated.copy(alpha = 0.85f))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -639,7 +821,7 @@ private fun NetworkStatusHeroCard(
                                     text = myIpInfo.ip,
                                     color = paletteColors.accent,
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -663,7 +845,7 @@ private fun NetworkStatusHeroCard(
                                     text = if (opInfo.isVpnActive) "VPN فعال" else "مستقیم",
                                     color = if (opInfo.isVpnActive) AppleGreen else AppleOrange,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -672,7 +854,7 @@ private fun NetworkStatusHeroCard(
                     Text(
                         text = opInfo.guidanceText,
                         color = AppleTextSecondary,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 17.sp
                     )
                 }
@@ -696,33 +878,33 @@ private fun DnsQuickChip(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) paletteColors.accentSoft else paletteColors.surface,
+        color = if (isSelected) paletteColors.accentSoft else paletteColors.surface.copy(alpha = 0.9f),
         interactionSource = interactionSource,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .liquidSpringScale(interactionSource, pressedScale = 0.94f)
             .border(
-                0.5.dp,
-                if (isSelected) paletteColors.accent.copy(alpha = 0.6f) else paletteColors.separator,
+                0.7.dp,
+                if (isSelected) paletteColors.accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f),
                 RoundedCornerShape(14.dp)
             )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = name,
                 color = if (isSelected) paletteColors.accent else AppleTextPrimary,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = host.take(10),
                 color = AppleTextTertiary,
-                fontSize = 9.sp,
+                fontSize = 8.5.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
@@ -741,7 +923,8 @@ private fun AppleQualityCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(paletteColors.surfaceElevated)
+            .background(paletteColors.surfaceElevated.copy(alpha = 0.76f))
+            .border(0.6.dp, color.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
             .padding(horizontal = 4.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -749,13 +932,13 @@ private fun AppleQualityCell(
             text = count,
             color = color,
             fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Black
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = label,
             color = AppleTextSecondary,
-            fontSize = 9.5.sp,
+            fontSize = 9.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
