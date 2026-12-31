@@ -287,7 +287,9 @@ fun MainAppContent(
     // Auto-refresh real exit IP shortly after tunnel connects
     LaunchedEffect(vpnTelemetry.state) {
         if (vpnTelemetry.state == VpnConnectionState.CONNECTED) {
-            delay(2200L)
+            delay(1400L)
+            viewModel.fetchMyIp()
+            delay(3100L)
             viewModel.fetchMyIp()
         }
     }

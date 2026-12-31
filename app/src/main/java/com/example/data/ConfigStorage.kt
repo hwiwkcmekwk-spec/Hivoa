@@ -6,75 +6,87 @@ import com.example.model.PingStatus
 import com.example.model.ProtocolType
 import com.example.model.ProxyConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class RepoVaultState(
+    val customSources: List<ConfigSource> = emptyList(),
+    val sourceResults: Map<String, SourceFetchResult> = emptyMap(),
+    val lastSyncAtMs: Long = 0L
+)
+
 /**
- * Lightweight atomic local cache so fetched configs and real ping results
- * survive app restarts without wiping user effort.
+ * Atomic, mutex-guarded permanent local vault so fetched configs, custom repositories,
+ * sync statuses, and real ping results survive app restarts indefinitely.
  */
 object ConfigStorage {
 
     private const val CACHE_FILE = "hiva_configs_cache_v3.json"
+    private const val VAULT_META_FILE = "hiva_repo_vault_v4.json"
     private const val LEGACY_CACHE_FILE = "hiva_configs_cache_v2.json"
-    private const val MAX_PERSISTED = 600
+    private const val MAX_PERSISTED = 1200
+
+    private val writeMutex = Mutex()
 
     suspend fun saveConfigs(context: Context, configs: List<ProxyConfig>) = withContext(Dispatchers.IO) {
-        try {
-            val target = File(context.filesDir, CACHE_FILE)
-            val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
-            val array = JSONArray()
-            val trimmed = if (configs.size > MAX_PERSISTED) {
-                // Prioritize alive & gemini-verified configs if list is huge
-                configs.sortedWith(
-                    compareByDescending<ProxyConfig> { it.geminiStatus == GeminiStatus.SUPPORTED }
-                        .thenByDescending { it.isAlive }
-                        .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
-                ).take(MAX_PERSISTED)
-            } else {
-                configs
-            }
-
-            for (c in trimmed) {
-                val obj = JSONObject().apply {
-                    put("id", c.id)
-                    put("name", c.name)
-                    put("protocol", c.protocol.name)
-                    put("server", c.server)
-                    put("port", c.port)
-                    put("rawUri", c.rawUri)
-                    put("uuidOrPassword", c.uuidOrPassword)
-                    put("security", c.security)
-                    put("network", c.network)
-                    put("path", c.path)
-                    put("sni", c.sni)
-                    put("hostHeader", c.hostHeader)
-                    put("pingMs", c.pingMs)
-                    put("pingStatus", if (c.pingStatus == PingStatus.TESTING) PingStatus.IDLE.name else c.pingStatus.name)
-                    put("countryCode", c.countryCode)
-                    put("countryName", c.countryName)
-                    put("city", c.city)
-                    put("isp", c.isp)
-                    put("flagEmoji", c.flagEmoji)
-                    put("isAlive", c.isAlive)
-                    put("lastTestedMs", c.lastTestedMs)
-                    put("geminiStatus", if (c.geminiStatus == GeminiStatus.TESTING) GeminiStatus.IDLE.name else c.geminiStatus.name)
-                    put("geminiLatencyMs", c.geminiLatencyMs)
-                    put("statusDetail", c.statusDetail)
-                    put("ipVerified", c.ipVerified)
+        writeMutex.withLock {
+            try {
+                val target = File(context.filesDir, CACHE_FILE)
+                val tmp = File(context.filesDir, "$CACHE_FILE.tmp")
+                val array = JSONArray()
+                val trimmed = if (configs.size > MAX_PERSISTED) {
+                    configs.sortedWith(
+                        compareByDescending<ProxyConfig> { it.geminiStatus == GeminiStatus.SUPPORTED }
+                            .thenByDescending { it.isAlive }
+                            .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
+                    ).take(MAX_PERSISTED)
+                } else {
+                    configs
                 }
-                array.put(obj)
-            }
-            val root = JSONObject().apply {
-                put("savedAt", System.currentTimeMillis())
-                put("configs", array)
-            }
-            tmp.writeText(root.toString(), Charsets.UTF_8)
-            if (target.exists()) target.delete()
-            tmp.renameTo(target)
-        } catch (_: Exception) {}
+
+                for (c in trimmed) {
+                    val obj = JSONObject().apply {
+                        put("id", c.id)
+                        put("name", c.name)
+                        put("protocol", c.protocol.name)
+                        put("server", c.server)
+                        put("port", c.port)
+                        put("rawUri", c.rawUri)
+                        put("uuidOrPassword", c.uuidOrPassword)
+                        put("security", c.security)
+                        put("network", c.network)
+                        put("path", c.path)
+                        put("sni", c.sni)
+                        put("hostHeader", c.hostHeader)
+                        put("pingMs", c.pingMs)
+                        put("pingStatus", if (c.pingStatus == PingStatus.TESTING) PingStatus.IDLE.name else c.pingStatus.name)
+                        put("countryCode", c.countryCode)
+                        put("countryName", c.countryName)
+                        put("city", c.city)
+                        put("isp", c.isp)
+                        put("flagEmoji", c.flagEmoji)
+                        put("isAlive", c.isAlive)
+                        put("lastTestedMs", c.lastTestedMs)
+                        put("geminiStatus", if (c.geminiStatus == GeminiStatus.TESTING) GeminiStatus.IDLE.name else c.geminiStatus.name)
+                        put("geminiLatencyMs", c.geminiLatencyMs)
+                        put("statusDetail", c.statusDetail)
+                        put("ipVerified", c.ipVerified)
+                    }
+                    array.put(obj)
+                }
+                val root = JSONObject().apply {
+                    put("savedAt", System.currentTimeMillis())
+                    put("configs", array)
+                }
+                tmp.writeText(root.toString(), Charsets.UTF_8)
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+            } catch (_: Exception) {}
+        }
     }
 
     suspend fun loadConfigs(context: Context): List<ProxyConfig>? = withContext(Dispatchers.IO) {
@@ -144,6 +156,98 @@ object ConfigStorage {
             list.takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    suspend fun saveVaultState(context: Context, state: RepoVaultState) = withContext(Dispatchers.IO) {
+        writeMutex.withLock {
+            try {
+                val target = File(context.filesDir, VAULT_META_FILE)
+                val tmp = File(context.filesDir, "$VAULT_META_FILE.tmp")
+                val customArr = JSONArray()
+                for (s in state.customSources) {
+                    customArr.put(
+                        JSONObject()
+                            .put("id", s.id)
+                            .put("name", s.name)
+                            .put("description", s.description)
+                            .put("url", s.url)
+                            .put("badge", s.badge)
+                    )
+                }
+                val resultsObj = JSONObject()
+                for ((k, v) in state.sourceResults) {
+                    if (v.state == SourceFetchState.LOADING) continue
+                    resultsObj.put(
+                        k,
+                        JSONObject()
+                            .put("sourceId", v.sourceId)
+                            .put("sourceName", v.sourceName)
+                            .put("state", v.state.name)
+                            .put("count", v.count)
+                            .put("usedMirror", v.usedMirror)
+                            .put("error", v.error ?: "")
+                    )
+                }
+                val root = JSONObject()
+                    .put("lastSyncAtMs", state.lastSyncAtMs)
+                    .put("customSources", customArr)
+                    .put("sourceResults", resultsObj)
+                tmp.writeText(root.toString(), Charsets.UTF_8)
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+            } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun loadVaultState(context: Context): RepoVaultState = withContext(Dispatchers.IO) {
+        try {
+            val file = File(context.filesDir, VAULT_META_FILE)
+            if (!file.exists()) return@withContext RepoVaultState()
+            val root = JSONObject(file.readText(Charsets.UTF_8))
+            val customList = mutableListOf<ConfigSource>()
+            root.optJSONArray("customSources")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val url = o.optString("url")
+                    if (id.isBlank() || url.isBlank()) continue
+                    customList.add(
+                        ConfigSource(
+                            id = id,
+                            name = o.optString("name").ifBlank { "مخزن اختصاصی" },
+                            description = o.optString("description").ifBlank { url.take(46) },
+                            url = url,
+                            badge = o.optString("badge").ifBlank { "CUSTOM" }
+                        )
+                    )
+                }
+            }
+            val resultMap = mutableMapOf<String, SourceFetchResult>()
+            root.optJSONObject("sourceResults")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val o = obj.optJSONObject(k) ?: continue
+                    val st = runCatching { SourceFetchState.valueOf(o.optString("state", "IDLE")) }
+                        .getOrDefault(SourceFetchState.IDLE)
+                    resultMap[k] = SourceFetchResult(
+                        sourceId = o.optString("sourceId", k),
+                        sourceName = o.optString("sourceName"),
+                        state = st,
+                        count = o.optInt("count", 0),
+                        usedMirror = o.optBoolean("usedMirror", false),
+                        error = o.optString("error").takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            RepoVaultState(
+                customSources = customList,
+                sourceResults = resultMap,
+                lastSyncAtMs = root.optLong("lastSyncAtMs", 0L)
+            )
+        } catch (_: Exception) {
+            RepoVaultState()
         }
     }
 }

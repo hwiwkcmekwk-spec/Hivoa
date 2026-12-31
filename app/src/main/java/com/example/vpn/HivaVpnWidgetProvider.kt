@@ -52,11 +52,15 @@ class HivaVpnWidgetProvider : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_hiva_vpn)
 
             val (dotColor, statusText, btnText) = when (telemetry.state) {
-                VpnConnectionState.CONNECTED -> Triple(
-                    Color.parseColor("#34D399"),
-                    telemetry.activeName.ifBlank { context.getString(R.string.qs_tile_connected) },
-                    context.getString(R.string.widget_action_stop)
-                )
+                VpnConnectionState.CONNECTED -> {
+                    val countryLabel = telemetry.exitCountryName.ifBlank { telemetry.activeName }.ifBlank { context.getString(R.string.qs_tile_connected) }
+                    val flagPrefix = if (telemetry.activeFlag.isNotBlank()) "${telemetry.activeFlag} " else ""
+                    Triple(
+                        Color.parseColor("#34D399"),
+                        "$flagPrefix$countryLabel",
+                        context.getString(R.string.widget_action_stop)
+                    )
+                }
                 VpnConnectionState.CONNECTING -> Triple(
                     Color.parseColor("#FBBF24"),
                     context.getString(R.string.qs_tile_connecting),

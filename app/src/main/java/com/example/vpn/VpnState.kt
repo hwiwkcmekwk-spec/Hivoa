@@ -39,6 +39,13 @@ data class VpnTelemetry(
     val connectionsCount: Int = 0,
     val tunnelLatencyMs: Long = -1L,
     val isTestingTunnel: Boolean = false,
+    val speedSource: String = "",
+    val exitIp: String = "",
+    val exitCountryCode: String = "",
+    val exitCountryName: String = "",
+    val exitCity: String = "",
+    val exitIsp: String = "",
+    val exitFlagVerified: Boolean = false,
     val downlinkHistory: List<Long> = emptyList(),
     val uplinkHistory: List<Long> = emptyList(),
     val errorMessage: String? = null
@@ -113,12 +120,30 @@ object VpnStateHolder {
         }
     }
 
+    fun setExitGeo(info: com.example.model.IpLocationInfo) {
+        if (info.ip.isBlank() && info.countryCode.isBlank()) return
+        _telemetry.update { current ->
+            if (current.state != VpnConnectionState.CONNECTED) return@update current
+            val cleanFlag = info.flagEmoji.ifBlank { current.activeFlag }
+            current.copy(
+                activeFlag = cleanFlag,
+                exitIp = info.ip.ifBlank { current.exitIp },
+                exitCountryCode = info.countryCode.ifBlank { current.exitCountryCode },
+                exitCountryName = info.countryName.ifBlank { current.exitCountryName },
+                exitCity = info.city.ifBlank { current.exitCity },
+                exitIsp = info.isp.ifBlank { current.exitIsp },
+                exitFlagVerified = info.countryCode.isNotBlank() && info.flagEmoji.isNotBlank()
+            )
+        }
+    }
+
     fun updateTraffic(
         uplinkBps: Long,
         downlinkBps: Long,
         uplinkTotal: Long,
         downlinkTotal: Long,
-        connectionsOut: Int = 0
+        connectionsOut: Int = 0,
+        source: String = ""
     ) {
         _telemetry.update { current ->
             if (current.state != VpnConnectionState.CONNECTED) return@update current
@@ -131,9 +156,10 @@ object VpnStateHolder {
                 downlinkBytesPerSec = down,
                 peakDownlinkBps = maxOf(current.peakDownlinkBps, down),
                 peakUplinkBps = maxOf(current.peakUplinkBps, up),
-                uplinkTotalBytes = uplinkTotal.coerceAtLeast(0L),
-                downlinkTotalBytes = downlinkTotal.coerceAtLeast(0L),
-                connectionsCount = connectionsOut.coerceAtLeast(0),
+                uplinkTotalBytes = maxOf(current.uplinkTotalBytes, uplinkTotal.coerceAtLeast(0L)),
+                downlinkTotalBytes = maxOf(current.downlinkTotalBytes, downlinkTotal.coerceAtLeast(0L)),
+                connectionsCount = if (connectionsOut > 0) connectionsOut else current.connectionsCount,
+                speedSource = source.ifBlank { current.speedSource },
                 downlinkHistory = nextDownHist,
                 uplinkHistory = nextUpHist
             )

@@ -2,9 +2,12 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -66,6 +70,8 @@ import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.VpnTelemetry
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.sin
 
 /**
@@ -173,8 +179,9 @@ fun LiveTrafficWaveChart(
                                 .background(AppleTextTertiary)
                         )
                     }
+                    val srcSuffix = telemetry.speedSource.takeIf { it.isNotBlank() && isConnected }?.let { " • $it" }.orEmpty()
                     Text(
-                        text = if (isConnected) "TELEMETRY // LIVE" else "TELEMETRY // STANDBY",
+                        text = if (isConnected) "LIVE$srcSuffix" else "TELEMETRY // STANDBY",
                         color = if (isConnected) AppleGreen else AppleTextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
@@ -189,6 +196,29 @@ fun LiveTrafficWaveChart(
                     LegendDot(color = AppleGreen, label = "دانلود")
                     LegendDot(color = AppleTeal, label = "آپلود")
                 }
+            }
+
+            // Twin Animated Radial Cyber Speedometer Arcs (logarithmic scale for crisp KB/s & MB/s response)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RadialSpeedGaugeCard(
+                    label = "سرعت دانلود",
+                    bps = if (isConnected) telemetry.downlinkBytesPerSec else 0L,
+                    subText = if (telemetry.peakDownlinkBps > 0L) "اوج ${VpnStateHolder.formatRate(telemetry.peakDownlinkBps)}" else "کل ${VpnStateHolder.formatBytes(telemetry.downlinkTotalBytes)}",
+                    accent = AppleGreen,
+                    isLive = isConnected,
+                    modifier = Modifier.weight(1f).testTag("home_download_speed_gauge")
+                )
+                RadialSpeedGaugeCard(
+                    label = "سرعت آپلود",
+                    bps = if (isConnected) telemetry.uplinkBytesPerSec else 0L,
+                    subText = if (telemetry.peakUplinkBps > 0L) "اوج ${VpnStateHolder.formatRate(telemetry.peakUplinkBps)}" else "کل ${VpnStateHolder.formatBytes(telemetry.uplinkTotalBytes)}",
+                    accent = AppleTeal,
+                    isLive = isConnected,
+                    modifier = Modifier.weight(1f).testTag("home_upload_speed_gauge")
+                )
             }
 
             // Smooth dual-channel cubic-bezier oscilloscope canvas with reticle grid
@@ -420,6 +450,124 @@ private fun LegendDot(color: Color, label: String) {
             color = AppleTextSecondary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun RadialSpeedGaugeCard(
+    label: String,
+    bps: Long,
+    subText: String,
+    accent: Color,
+    isLive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    // Logarithmic normalization so 10 KB/s, 500 KB/s, and 20 MB/s all show vivid, meaningful needle deflection
+    val targetFraction = remember(bps, isLive) {
+        if (!isLive || bps <= 0L) 0f
+        else (ln(1.0 + bps.toDouble() / 1024.0) / ln(1.0 + 30_720.0)).toFloat().coerceIn(0.04f, 1f)
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow),
+        label = "speedGaugeArc"
+    )
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF070E16).copy(alpha = 0.94f))
+            .border(0.7.dp, accent.copy(alpha = if (isLive) 0.36f else 0.14f), RoundedCornerShape(18.dp))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.size(92.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val strokeW = 7.dp.toPx()
+                val pad = strokeW / 2f + 2.dp.toPx()
+                val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
+                val topLeft = Offset(pad, pad)
+                val startAngle = 140f
+                val maxSweep = 260f
+
+                // Track arc
+                drawArc(
+                    color = Color.White.copy(alpha = 0.09f),
+                    startAngle = startAngle,
+                    sweepAngle = maxSweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                )
+
+                // Active neon arc
+                val activeSweep = maxSweep * animatedFraction
+                if (activeSweep > 1f) {
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(accent.copy(alpha = 0.55f), accent, Color.White.copy(alpha = 0.9f), accent),
+                            center = center
+                        ),
+                        startAngle = startAngle,
+                        sweepAngle = activeSweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                    )
+
+                    // Glowing photon head dot
+                    val headRad = Math.toRadians((startAngle + activeSweep).toDouble())
+                    val r = arcSize.width / 2f
+                    val hx = center.x + cos(headRad).toFloat() * r
+                    val hy = center.y + sin(headRad).toFloat() * r
+                    drawCircle(
+                        color = accent.copy(alpha = 0.45f),
+                        radius = 6.dp.toPx(),
+                        center = Offset(hx, hy)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 2.4.dp.toPx(),
+                        center = Offset(hx, hy)
+                    )
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = if (isLive) VpnStateHolder.formatRate(bps) else "0 B/s",
+                    color = if (isLive && bps > 0L) AppleTextPrimary else AppleTextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Black,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1
+                )
+                Text(
+                    text = label,
+                    color = accent,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = subText,
+            color = AppleTextTertiary,
+            fontSize = 9.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

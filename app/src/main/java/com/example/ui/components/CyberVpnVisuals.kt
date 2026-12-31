@@ -10,22 +10,28 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,10 +111,16 @@ fun TunnelPipelineStrip(
         ?.substringBefore(" ")
         ?.uppercase()
         ?: if (settings.enableTlsFragment) "TLS+FRAG" else "TLS"
-    val exitLabel = myIpInfo?.countryCode
-        ?.takeIf { it.isNotBlank() }
+    val exitLabel = telemetry.exitCountryCode
+        .takeIf { it.isNotBlank() && isLive }
         ?.uppercase()
+        ?: myIpInfo?.countryCode
+            ?.takeIf { it.isNotBlank() }
+            ?.uppercase()
         ?: if (isLive) "RELAY" else "DIRECT"
+    val exitFlag = telemetry.activeFlag
+        .takeIf { it.isNotBlank() && it != "🌐" && it != "⚡" && isLive }
+        ?: myIpInfo?.flagEmoji?.takeIf { it.isNotBlank() && it != "🌐" }
 
     Box(
         modifier = modifier
@@ -215,7 +227,172 @@ fun TunnelPipelineStrip(
                     icon = Icons.Rounded.Public,
                     title = exitLabel,
                     accent = if (isLive) linkColor else AppleTextSecondary,
-                    isActive = isLive
+                    isActive = isLive,
+                    flagEmoji = exitFlag
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Prominent Dark-OLED active exit country identity banner rendered right below the reactor orb when connected.
+ * Displays the real verified exit country flag logo, code pill, city/ISP, public IP, and a pulsing beacon.
+ */
+@Composable
+fun ActiveExitCountryBanner(
+    telemetry: VpnTelemetry,
+    myIpInfo: IpLocationInfo?,
+    onRefreshIp: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val flagEmoji = telemetry.activeFlag.takeIf { it.isNotBlank() && it != "⚡" }
+        ?: myIpInfo?.flagEmoji?.ifBlank { "🌐" }
+        ?: "🌐"
+    val countryName = telemetry.exitCountryName.ifBlank {
+        myIpInfo?.countryName?.ifBlank { "" } ?: ""
+    }.ifBlank { telemetry.activeName.ifBlank { "تونل امن فعال" } }
+    val countryCode = telemetry.exitCountryCode.ifBlank {
+        myIpInfo?.countryCode?.ifBlank { "" } ?: ""
+    }.uppercase()
+    val cityText = telemetry.exitCity.ifBlank { myIpInfo?.city.orEmpty() }
+    val ispText = telemetry.exitIsp.ifBlank { myIpInfo?.isp.orEmpty() }
+    val ipText = telemetry.exitIp.ifBlank { myIpInfo?.ip.orEmpty() }.ifBlank { telemetry.activeServer }
+    val metaLine = buildString {
+        if (cityText.isNotBlank()) append(cityText)
+        if (ispText.isNotBlank()) {
+            if (isNotEmpty()) append(" • ")
+            append(ispText)
+        }
+        if (isEmpty()) append("مسیر خروجی رمزگذاری‌شده sing-box")
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xFF050E14).copy(alpha = 0.96f))
+            .gyroMetallicSheen(
+                sheenColor = AppleGreen,
+                cornerRadius = 22.dp,
+                intensity = 0.22f
+            )
+            .border(0.9.dp, AppleGreen.copy(alpha = 0.52f), RoundedCornerShape(22.dp))
+            .testTag("home_active_exit_country_banner")
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawHudCorners(
+                color = AppleGreen.copy(alpha = 0.78f),
+                cornerLength = 12.dp,
+                strokeWidth = 1.6.dp
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Glowing Circular Country Flag Crest
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(AppleGreen.copy(alpha = 0.28f), Color(0xFF07131D))
+                        )
+                    )
+                    .border(1.2.dp, AppleGreen.copy(alpha = 0.72f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = flagEmoji, fontSize = 30.sp)
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BreathingStatusDot(color = AppleGreen, size = 6.dp)
+                    Text(
+                        text = if (telemetry.exitFlagVerified) "EXIT // VERIFIED" else "EXIT // ACTIVE",
+                        color = AppleGreen,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.7.sp
+                    )
+                    if (countryCode.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(AppleGreen.copy(alpha = 0.18f))
+                                .border(0.5.dp, AppleGreen.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = countryCode,
+                                color = AppleGreen,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = countryName,
+                    color = AppleTextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = metaLine,
+                    color = AppleTextSecondary,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (ipText.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VerifiedUser,
+                            contentDescription = null,
+                            tint = AppleTeal,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = ipText,
+                            color = AppleTeal,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onRefreshIp,
+                modifier = Modifier.testTag("refresh_exit_country_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "به‌روزرسانی کشور خروجی",
+                    tint = AppleGreen,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -227,7 +404,8 @@ private fun PipelineNodeBadge(
     icon: ImageVector,
     title: String,
     accent: Color,
-    isActive: Boolean
+    isActive: Boolean,
+    flagEmoji: String? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,12 +423,16 @@ private fun PipelineNodeBadge(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (isActive) accent else AppleTextSecondary,
-                modifier = Modifier.size(15.dp)
-            )
+            if (!flagEmoji.isNullOrBlank()) {
+                Text(text = flagEmoji, fontSize = 15.sp)
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (isActive) accent else AppleTextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
         }
         Text(
             text = title,

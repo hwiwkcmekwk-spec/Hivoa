@@ -97,7 +97,20 @@ class ConfigHubViewModel : ViewModel() {
     private val _sourceResults = MutableStateFlow<Map<String, SourceFetchResult>>(emptyMap())
     val sourceResults: StateFlow<Map<String, SourceFetchResult>> = _sourceResults.asStateFlow()
 
+    private val _customSources = MutableStateFlow<List<ConfigSource>>(emptyList())
+    val customSources: StateFlow<List<ConfigSource>> = _customSources.asStateFlow()
+
+    private val _lastSyncAtMs = MutableStateFlow(0L)
+    val lastSyncAtMs: StateFlow<Long> = _lastSyncAtMs.asStateFlow()
+
     val sources: List<ConfigSource> = ConfigRepository.defaultSources
+
+    val allSources: StateFlow<List<ConfigSource>> = combine(
+        MutableStateFlow(ConfigRepository.defaultSources),
+        _customSources
+    ) { builtIn, custom ->
+        custom + builtIn
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, ConfigRepository.defaultSources)
 
     private val _filterFlow = combine(
         _selectedProtocol,
@@ -192,6 +205,16 @@ class ConfigHubViewModel : ViewModel() {
                 if (!cached.isNullOrEmpty()) {
                     _configs.value = cached
                 }
+                val vault = ConfigStorage.loadVaultState(ctx)
+                if (vault.customSources.isNotEmpty()) {
+                    _customSources.value = vault.customSources
+                }
+                if (vault.sourceResults.isNotEmpty()) {
+                    _sourceResults.value = vault.sourceResults
+                }
+                if (vault.lastSyncAtMs > 0L) {
+                    _lastSyncAtMs.value = vault.lastSyncAtMs
+                }
                 // Automatically verify any unverified server IPs so flags are always real
                 if (_configs.value.any { !it.ipVerified }) {
                     resolveUnverifiedCountriesSilently()
@@ -228,11 +251,65 @@ class ConfigHubViewModel : ViewModel() {
         }
     }
 
+    private fun persistVaultState() {
+        val ctx = appContext ?: return
+        val state = com.example.data.RepoVaultState(
+            customSources = _customSources.value,
+            sourceResults = _sourceResults.value,
+            lastSyncAtMs = _lastSyncAtMs.value
+        )
+        viewModelScope.launch {
+            ConfigStorage.saveVaultState(ctx, state)
+        }
+    }
+
+    fun addCustomRepository(rawUrl: String, label: String = ""): Boolean {
+        val cleanUrl = rawUrl.trim()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            _statusMessage.value = "لینک مخزن باید با https:// شروع شود."
+            return false
+        }
+        if (_customSources.value.any { it.url.equals(cleanUrl, ignoreCase = true) }) {
+            _statusMessage.value = "این مخزن قبلاً در مخزن دائمی شما ثبت شده است."
+            return false
+        }
+        val inferredName = label.trim().ifBlank {
+            runCatching {
+                val host = java.net.URI(cleanUrl).host.orEmpty().removePrefix("www.")
+                val tail = cleanUrl.substringAfterLast("/").substringBefore("?").take(18)
+                if (tail.isNotBlank()) "$host / $tail" else host
+            }.getOrDefault("مخزن اختصاصی")
+        }
+        val newSrc = ConfigSource(
+            id = "custom_${System.currentTimeMillis()}",
+            name = inferredName,
+            description = cleanUrl.take(54),
+            url = cleanUrl,
+            badge = "PINNED"
+        )
+        _customSources.value = listOf(newSrc) + _customSources.value
+        persistVaultState()
+        _statusMessage.value = "مخزن «$inferredName» به صورت دائمی ذخیره شد."
+        extractFromSource(newSrc)
+        return true
+    }
+
+    fun removeCustomRepository(sourceId: String) {
+        _customSources.value = _customSources.value.filterNot { it.id == sourceId }
+        _sourceResults.value = _sourceResults.value - sourceId
+        persistVaultState()
+        _statusMessage.value = "مخزن اختصاصی حذف شد."
+    }
+
     fun fetchMyIp() {
         viewModelScope.launch {
             try {
                 val ip = IpGeoResolver.getMyPublicIp()
                 _myIpInfo.value = ip
+                if (com.example.vpn.VpnStateHolder.telemetry.value.state == com.example.vpn.VpnConnectionState.CONNECTED) {
+                    com.example.vpn.VpnStateHolder.setExitGeo(ip)
+                    appContext?.let { com.example.vpn.HivaVpnWidgetProvider.updateAll(it) }
+                }
             } catch (_: Exception) {}
         }
     }
@@ -260,12 +337,13 @@ class ConfigHubViewModel : ViewModel() {
      */
     fun extractAllSourcesSmart() {
         if (_isExtracting.value) return
+        val targetSources = allSources.value
         viewModelScope.launch {
             _isExtracting.value = true
-            _statusMessage.value = "در حال همگام‌سازی هوشمند از ${sources.size} منبع فعال..."
+            _statusMessage.value = "در حال همگام‌سازی هوشمند از ${targetSources.size} منبع دائمی..."
             try {
                 val agg = ConfigRepository.fetchFromAllSources(
-                    sources = sources,
+                    sources = targetSources,
                     perSourceLimit = 75,
                     onSourceUpdate = { result ->
                         _sourceResults.value = _sourceResults.value + (result.sourceId to result)
@@ -273,15 +351,17 @@ class ConfigHubViewModel : ViewModel() {
                 )
                 val okCount = agg.sourceResults.count { it.state == SourceFetchState.SUCCESS }
                 if (agg.configs.isNotEmpty()) {
+                    _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(agg.configs)
                     _statusMessage.value = if (added > 0) {
-                        "$added کانفیگ تازه از $okCount منبع فعال دریافت شد (مجموع: $total)"
+                        "$added کانفیگ تازه از $okCount منبع ذخیره شد (مجموع دائمی: $total)"
                     } else {
                         "${agg.configs.size} کانفیگ بررسی شد از $okCount منبع (تکراری بودند)"
                     }
                 } else {
                     _statusMessage.value = "هیچ منبعی پاسخ نداد. اتصال اینترنت یا پروکسی را بررسی کنید."
                 }
+                persistVaultState()
             } catch (e: Exception) {
                 _statusMessage.value = "خطا در همگام‌سازی منابع: ${e.localizedMessage ?: "Network error"}"
             } finally {
@@ -301,13 +381,14 @@ class ConfigHubViewModel : ViewModel() {
             try {
                 val (fetched, usedMirror) = ConfigRepository.fetchFromUrlDetailed(source.url, maxNodes = 250)
                 if (fetched.isNotEmpty()) {
+                    _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(fetched)
                     _sourceResults.value = _sourceResults.value + (
                         source.id to SourceFetchResult(source.id, source.name, SourceFetchState.SUCCESS, fetched.size, usedMirror)
                     )
                     val mirrorNote = if (usedMirror) " (آینه ضدتحریم)" else ""
                     _statusMessage.value = if (added > 0) {
-                        "$added کانفیگ جدید$mirrorNote اضافه شد (مجموع: $total)"
+                        "$added کانفیگ جدید$mirrorNote ذخیره شد (مجموع دائمی: $total)"
                     } else {
                         "${fetched.size} کانفیگ دریافت شد$mirrorNote (همه قبلاً موجود بودند)"
                     }
@@ -317,10 +398,12 @@ class ConfigHubViewModel : ViewModel() {
                     )
                     _statusMessage.value = "کانفیگی در این منبع یافت نشد."
                 }
+                persistVaultState()
             } catch (e: Exception) {
                 _sourceResults.value = _sourceResults.value + (
                     source.id to SourceFetchResult(source.id, source.name, SourceFetchState.FAILED, error = e.message?.take(36))
                 )
+                persistVaultState()
                 _statusMessage.value = "خطا در اتصال به منبع: ${e.localizedMessage ?: "Network error"}"
             } finally {
                 _isExtracting.value = false

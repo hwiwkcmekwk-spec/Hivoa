@@ -28,7 +28,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -107,7 +110,10 @@ fun ExtractorScreen(
     val coroutineScope = rememberCoroutineScope()
     val isExtracting by viewModel.isExtracting.collectAsState()
     val sourceResults by viewModel.sourceResults.collectAsState()
-    val sources = viewModel.sources
+    val sources by viewModel.allSources.collectAsState()
+    val savedConfigs by viewModel.configs.collectAsState()
+    val lastSyncAtMs by viewModel.lastSyncAtMs.collectAsState()
+    val customSources by viewModel.customSources.collectAsState()
 
     var customUrlInput by remember { mutableStateOf("") }
     var directTextInput by remember { mutableStateOf("") }
@@ -215,6 +221,93 @@ fun ExtractorScreen(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section 0: Permanent Vault Status Banner
+            item {
+                val syncLabel = remember(lastSyncAtMs) {
+                    if (lastSyncAtMs <= 0L) {
+                        "ذخیره دائمی روی دستگاه فعال است"
+                    } else {
+                        val diffMin = ((System.currentTimeMillis() - lastSyncAtMs) / 60_000L).coerceAtLeast(0L)
+                        when {
+                            diffMin < 1L -> "آخرین به‌روزرسانی: هم‌اکنون (ذخیره دائمی)"
+                            diffMin < 60L -> "آخرین به‌روزرسانی: $diffMin دقیقه پیش"
+                            diffMin < 1440L -> "آخرین به‌روزرسانی: ${diffMin / 60L} ساعت پیش"
+                            else -> "آخرین به‌روزرسانی: ${diffMin / 1440L} روز پیش"
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF050C12).copy(alpha = 0.94f))
+                        .border(0.8.dp, AppleGreen.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
+                        .testTag("extractor_permanent_vault_card")
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawHudCorners(
+                            color = AppleGreen.copy(alpha = 0.68f),
+                            cornerLength = 11.dp,
+                            strokeWidth = 1.4.dp
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AppleGreen.copy(alpha = 0.16f))
+                                .border(0.7.dp, AppleGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = "مخزن دائمی",
+                                tint = AppleGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                BreathingStatusDot(color = AppleGreen, size = 6.dp)
+                                Text(
+                                    text = "VAULT // PERSISTENT",
+                                    color = AppleGreen,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 0.7.sp
+                                )
+                            }
+                            Text(
+                                text = "مخزن دائمی: ${savedConfigs.size} سرور • ${customSources.size} مخزن شخصی",
+                                color = AppleTextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = syncLabel,
+                                color = AppleTextSecondary,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -361,49 +454,71 @@ fun ExtractorScreen(
 
                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                    Surface(
-                                        onClick = {
-                                            haptics.tap()
-                                            viewModel.extractFromSource(source)
-                                        },
-                                        enabled = !isExtracting,
-                                        shape = CircleShape,
-                                        color = if (!isExtracting) paletteColors.accentSoft else paletteColors.surfaceElevated,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .height(36.dp)
-                                            .border(
-                                                0.6.dp,
-                                                if (!isExtracting) paletteColors.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
-                                                CircleShape
-                                            )
-                                            .testTag("extract_source_${source.id}")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (sr?.state == SourceFetchState.LOADING) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(13.dp),
-                                                    strokeWidth = 1.8.dp,
-                                                    color = AppleTeal
-                                                )
-                                            } else {
+                                        if (source.id.startsWith("custom_")) {
+                                            IconButton(
+                                                onClick = {
+                                                    haptics.tick()
+                                                    viewModel.removeCustomRepository(source.id)
+                                                },
+                                                modifier = Modifier.testTag("remove_custom_source_${source.id}")
+                                            ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Download,
-                                                    contentDescription = null,
-                                                    tint = if (!isExtracting) paletteColors.accent else AppleTextTertiary,
-                                                    modifier = Modifier.size(14.dp)
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "حذف مخزن شخصی",
+                                                    tint = AppleRed.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = "دریافت",
-                                                color = if (!isExtracting) paletteColors.accent else AppleTextTertiary,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                        }
+
+                                        Surface(
+                                            onClick = {
+                                                haptics.tap()
+                                                viewModel.extractFromSource(source)
+                                            },
+                                            enabled = !isExtracting,
+                                            shape = CircleShape,
+                                            color = if (!isExtracting) paletteColors.accentSoft else paletteColors.surfaceElevated,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .height(36.dp)
+                                                .border(
+                                                    0.6.dp,
+                                                    if (!isExtracting) paletteColors.accent.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                                                    CircleShape
+                                                )
+                                                .testTag("extract_source_${source.id}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (sr?.state == SourceFetchState.LOADING) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(13.dp),
+                                                        strokeWidth = 1.8.dp,
+                                                        color = AppleTeal
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Download,
+                                                        contentDescription = null,
+                                                        tint = if (!isExtracting) paletteColors.accent else AppleTextTertiary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = "دریافت",
+                                                    color = if (!isExtracting) paletteColors.accent else AppleTextTertiary,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -556,6 +671,30 @@ fun ExtractorScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("fetch_custom_url_button")
+                            )
+
+                            LuxuryOutlinedButton(
+                                text = "ثبت در مخزن دائمی",
+                                onClick = {
+                                    val url = customUrlInput.trim()
+                                    if (url.isNotBlank()) {
+                                        val added = viewModel.addCustomRepository(url)
+                                        if (added) {
+                                            haptics.confirm()
+                                            Toast.makeText(context, "در مخزن دائمی ذخیره شد", Toast.LENGTH_SHORT).show()
+                                            customUrlInput = ""
+                                        } else {
+                                            Toast.makeText(context, "لینک نامعتبر است یا قبلاً ثبت شده", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                icon = Icons.Rounded.BookmarkAdded,
+                                accentColor = AppleTeal,
+                                height = 44.dp,
+                                enabled = customUrlInput.isNotBlank() && !isExtracting,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pin_custom_repo_button")
                             )
                         }
                     }

@@ -12,6 +12,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -20,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.ProxyConfig
+import com.example.network.IpGeoResolver
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
 import io.nekohasekai.libbox.CommandClientOptions
@@ -47,10 +49,13 @@ import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.NetworkInterface as JavaNetworkInterface
@@ -109,6 +114,15 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     @Volatile
     private var activeUnderlyingNetwork: Network? = null
+
+    @Volatile
+    private var lastCommandStatusMs: Long = 0L
+
+    @Volatile
+    private var lastResolvedOutboundTag: String = ""
+
+    private var trafficSamplerJob: Job? = null
+    private var exitGeoJob: Job? = null
 
     private var lastNotificationUpdateMs: Long = 0L
     private var lastWidgetUpdateMs: Long = 0L
@@ -343,6 +357,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
             VpnStateHolder.setConnected(engineLabel = effectiveEngineLabel.ifBlank { null })
             CoreLogBuffer.ok("TUNNEL", "Connected → $currentDisplayName")
+            lastCommandStatusMs = 0L
+            lastResolvedOutboundTag = ""
             HivaQuickTileService.requestUpdate(this)
             HivaVpnWidgetProvider.updateAll(applicationContext)
             updateNotification(
@@ -351,8 +367,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 force = true
             )
 
-            // Attach live traffic & group delay telemetry clients (best effort)
+            // Attach live traffic & group delay telemetry clients + kernel TrafficStats fallback + real exit country geo
             attachCommandClientsAsync()
+            startTrafficStatsSampler()
+            resolveExitGeoAsync(preferredTag = null)
         } catch (e: Throwable) {
             val reason = humanizeError(e)
             Log.e(TAG, "Failed to start sing-box VPN service: $reason", e)
@@ -395,24 +413,16 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 override fun writeServiceStatus(message: ServiceStatusMessage?) {}
                 override fun writeStatus(message: StatusMessage?) {
                     if (message == null || isStopping.get()) return
+                    lastCommandStatusMs = System.currentTimeMillis()
                     VpnStateHolder.updateTraffic(
                         uplinkBps = message.uplink,
                         downlinkBps = message.downlink,
                         uplinkTotal = message.uplinkTotal,
                         downlinkTotal = message.downlinkTotal,
-                        connectionsOut = message.connectionsOut
+                        connectionsOut = message.connectionsOut,
+                        source = "SING-BOX"
                     )
-                    val rateText = "↓ ${VpnStateHolder.formatRate(message.downlink)}  •  ↑ ${VpnStateHolder.formatRate(message.uplink)}"
-                    updateNotification(
-                        title = "$currentDisplayName • متصل",
-                        text = rateText,
-                        force = false
-                    )
-                    val now = System.currentTimeMillis()
-                    if (now - lastWidgetUpdateMs >= 4000L) {
-                        lastWidgetUpdateMs = now
-                        HivaVpnWidgetProvider.updateAll(applicationContext)
-                    }
+                    updateLiveNotificationAndWidget(message.downlink, message.uplink)
                 }
             }
             val client = Libbox.newCommandClient(handler, options)
@@ -421,6 +431,155 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         } catch (e: Throwable) {
             Log.w(TAG, "CommandClient status telemetry unavailable: ${e.message}")
         }
+    }
+
+    private fun updateLiveNotificationAndWidget(downBps: Long, upBps: Long) {
+        val tel = VpnStateHolder.telemetry.value
+        val titlePrefix = if (tel.exitFlagVerified && tel.exitCountryName.isNotBlank()) {
+            "${tel.activeFlag} ${tel.exitCountryName}"
+        } else {
+            currentDisplayName
+        }
+        val rateText = "↓ ${VpnStateHolder.formatRate(downBps)}  •  ↑ ${VpnStateHolder.formatRate(upBps)}"
+        updateNotification(
+            title = "$titlePrefix • متصل",
+            text = rateText,
+            force = false
+        )
+        val now = System.currentTimeMillis()
+        if (now - lastWidgetUpdateMs >= 3000L) {
+            lastWidgetUpdateMs = now
+            HivaVpnWidgetProvider.updateAll(applicationContext)
+        }
+    }
+
+    /**
+     * Real Android OS kernel TrafficStats fallback sampler.
+     * Guarantees genuine live upload/download speeds on every device even when sing-box CommandClient
+     * stops emitting StatusMessage callbacks.
+     */
+    private fun startTrafficStatsSampler() {
+        trafficSamplerJob?.cancel()
+        trafficSamplerJob = serviceScope.launch {
+            val baseRxRaw = TrafficStats.getTotalRxBytes()
+            val baseTxRaw = TrafficStats.getTotalTxBytes()
+            if (baseRxRaw == TrafficStats.UNSUPPORTED.toLong() || baseTxRaw == TrafficStats.UNSUPPORTED.toLong()) {
+                return@launch
+            }
+            var prevRx = baseRxRaw
+            var prevTx = baseTxRaw
+            var prevTs = System.currentTimeMillis()
+            val startRx = baseRxRaw
+            val startTx = baseTxRaw
+
+            while (isActive && !isStopping.get()) {
+                delay(1000L)
+                if (isStopping.get()) break
+                if (VpnStateHolder.telemetry.value.state != VpnConnectionState.CONNECTED) continue
+
+                val now = System.currentTimeMillis()
+                val curRx = TrafficStats.getTotalRxBytes()
+                val curTx = TrafficStats.getTotalTxBytes()
+                if (curRx < 0L || curTx < 0L) continue
+
+                val dtMs = (now - prevTs).coerceAtLeast(250L)
+                val deltaRx = (curRx - prevRx).coerceAtLeast(0L)
+                val deltaTx = (curTx - prevTx).coerceAtLeast(0L)
+                prevRx = curRx
+                prevTx = curTx
+                prevTs = now
+
+                // Only feed UI from TrafficStats if CommandClient hasn't pushed a fresh sample in >= 2100ms
+                if (now - lastCommandStatusMs >= 2100L) {
+                    val downBps = ((deltaRx * 1000.0) / dtMs.toDouble()).toLong().coerceAtLeast(0L)
+                    val upBps = ((deltaTx * 1000.0) / dtMs.toDouble()).toLong().coerceAtLeast(0L)
+                    val totalDown = (curRx - startRx).coerceAtLeast(0L)
+                    val totalUp = (curTx - startTx).coerceAtLeast(0L)
+
+                    VpnStateHolder.updateTraffic(
+                        uplinkBps = upBps,
+                        downlinkBps = downBps,
+                        uplinkTotal = totalUp,
+                        downlinkTotal = totalDown,
+                        connectionsOut = VpnStateHolder.telemetry.value.connectionsCount,
+                        source = "TRAFFIC"
+                    )
+                    updateLiveNotificationAndWidget(downBps, upBps)
+                }
+            }
+        }
+    }
+
+    /**
+     * Resolves the real exit server geolocation from the active sing-box outbound JSON
+     * (works reliably even though our own app bypasses the TUN via addDisallowedApplication).
+     * Automatically updates when urltest switches to another node in Auto-Best mode.
+     */
+    private fun resolveExitGeoAsync(preferredTag: String?) {
+        val tagToResolve = preferredTag?.takeIf { it.isNotBlank() } ?: ""
+        if (tagToResolve.isNotBlank() && tagToResolve == lastResolvedOutboundTag) return
+        if (tagToResolve.isNotBlank()) lastResolvedOutboundTag = tagToResolve
+
+        exitGeoJob?.cancel()
+        exitGeoJob = serviceScope.launch {
+            val serverHost = extractOutboundServerHost(currentConfigJson, tagToResolve.ifBlank { null })
+                ?: VpnStateHolder.telemetry.value.activeServer
+            if (serverHost.isNotBlank()) {
+                val geo = runCatching { IpGeoResolver.resolveLocationForIp(serverHost) }.getOrNull()
+                if (geo != null && geo.countryCode.isNotBlank() && !isStopping.get()) {
+                    VpnStateHolder.setExitGeo(geo)
+                    CoreLogBuffer.ok("EXIT", "${geo.flagEmoji} ${geo.countryName} (${geo.countryCode}) • ${geo.ip.ifBlank { serverHost }}")
+                    val tel = VpnStateHolder.telemetry.value
+                    updateNotification(
+                        title = "${geo.flagEmoji} ${geo.countryName} • متصل",
+                        text = "↓ ${VpnStateHolder.formatRate(tel.downlinkBytesPerSec)}  •  ↑ ${VpnStateHolder.formatRate(tel.uplinkBytesPerSec)}",
+                        force = true
+                    )
+                    HivaVpnWidgetProvider.updateAll(applicationContext)
+                    return@launch
+                }
+            }
+            // Retry once after tunnel settles if initial DNS/geo lookup missed
+            delay(2500L)
+            if (isStopping.get() || VpnStateHolder.telemetry.value.state != VpnConnectionState.CONNECTED) return@launch
+            val fallbackHost = serverHost.ifBlank { VpnStateHolder.telemetry.value.activeServer }
+            if (fallbackHost.isNotBlank()) {
+                val retryGeo = runCatching { IpGeoResolver.resolveLocationForIp(fallbackHost) }.getOrNull()
+                if (retryGeo != null && retryGeo.countryCode.isNotBlank()) {
+                    VpnStateHolder.setExitGeo(retryGeo)
+                    HivaVpnWidgetProvider.updateAll(applicationContext)
+                }
+            }
+        }
+    }
+
+    private fun extractOutboundServerHost(configJson: String?, targetTag: String?): String? {
+        if (configJson.isNullOrBlank()) return null
+        return runCatching {
+            val outbounds = JSONObject(configJson).optJSONArray("outbounds") ?: return null
+            // First try exact targetTag match (e.g., node_2 from urltest group.selected)
+            if (!targetTag.isNullOrBlank()) {
+                for (i in 0 until outbounds.length()) {
+                    val obj = outbounds.optJSONObject(i) ?: continue
+                    if (obj.optString("tag") == targetTag) {
+                        val srv = obj.optString("server").trim()
+                        if (srv.isNotBlank()) return srv
+                    }
+                }
+            }
+            // Next try single proxy outbound or first node_* outbound
+            for (i in 0 until outbounds.length()) {
+                val obj = outbounds.optJSONObject(i) ?: continue
+                val tag = obj.optString("tag")
+                val type = obj.optString("type")
+                if (type in setOf("selector", "urltest", "direct", "block", "dns")) continue
+                if (tag == SingBoxConfigBuilder.OUTBOUND_PROXY_TAG || tag.startsWith("node_")) {
+                    val srv = obj.optString("server").trim()
+                    if (srv.isNotBlank()) return srv
+                }
+            }
+            null
+        }.getOrNull()
     }
 
     private fun attachGroupClient() {
@@ -442,8 +601,13 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 override fun writeGroups(groups: OutboundGroupIterator?) {
                     if (groups == null || isStopping.get()) return
                     var bestDelay = Int.MAX_VALUE
+                    var selectedNodeTag = ""
                     while (groups.hasNext()) {
                         val group = groups.next() ?: continue
+                        val sel = runCatching { group.selected.orEmpty() }.getOrDefault("")
+                        if (sel.startsWith("node_") && selectedNodeTag.isBlank()) {
+                            selectedNodeTag = sel
+                        }
                         val items = group.items
                         while (items != null && items.hasNext()) {
                             val item = items.next() ?: continue
@@ -456,6 +620,9 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     if (bestDelay != Int.MAX_VALUE) {
                         lastObservedGroupDelayMs = bestDelay.toLong()
                         VpnStateHolder.setTunnelLatency(bestDelay.toLong())
+                    }
+                    if (selectedNodeTag.isNotBlank() && selectedNodeTag != lastResolvedOutboundTag) {
+                        resolveExitGeoAsync(preferredTag = selectedNodeTag)
                     }
                 }
             }
@@ -519,6 +686,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun stopVpnInternal(preserveError: Boolean = false) {
         if (!isStopping.compareAndSet(false, true)) return
+        trafficSamplerJob?.cancel()
+        trafficSamplerJob = null
+        exitGeoJob?.cancel()
+        exitGeoJob = null
         if (!preserveError) {
             VpnStateHolder.setDisconnecting()
         }
@@ -561,6 +732,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onDestroy() {
+        trafficSamplerJob?.cancel()
+        trafficSamplerJob = null
+        exitGeoJob?.cancel()
+        exitGeoJob = null
         if (!isStopping.get()) {
             disconnectCommandClients()
             closeDefaultInterfaceMonitor(defaultInterfaceListener)

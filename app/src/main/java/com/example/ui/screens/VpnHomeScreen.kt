@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.IpLocationInfo
 import com.example.model.ProxyConfig
+import com.example.ui.components.ActiveExitCountryBanner
 import com.example.ui.components.BreathingStatusDot
 import com.example.ui.components.LiveTrafficWaveChart
 import com.example.ui.components.MatrixGlyphRainBackdrop
@@ -253,12 +254,22 @@ fun VpnHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            val capsuleFlag = if (isConnected && telemetry.activeFlag.isNotBlank() && telemetry.activeFlag != "⚡") {
+                                telemetry.activeFlag
+                            } else {
+                                myIpInfo?.flagEmoji?.ifBlank { "🌐" } ?: "🌐"
+                            }
+                            val capsuleLabel = if (isConnected) {
+                                telemetry.exitIp.ifBlank { myIpInfo?.ip.orEmpty() }.ifBlank { "متصل" }
+                            } else {
+                                myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "استعلام IP"
+                            }
                             Text(
-                                text = myIpInfo?.flagEmoji?.ifBlank { "🌐" } ?: "🌐",
+                                text = capsuleFlag,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "استعلام IP",
+                                text = capsuleLabel,
                                 color = AppleTextPrimary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -326,6 +337,19 @@ fun VpnHomeScreen(
                 hasServerReady = totalCount > 0,
                 onPowerClick = onPowerClick
             )
+
+            // 2.5 Active Connected Exit Country Flag Identity Banner
+            AnimatedVisibility(
+                visible = isConnected,
+                enter = fadeIn(tween(320)) + expandVertically(),
+                exit = fadeOut(tween(200)) + shrinkVertically()
+            ) {
+                ActiveExitCountryBanner(
+                    telemetry = telemetry,
+                    myIpInfo = myIpInfo,
+                    onRefreshIp = onRefreshIp
+                )
+            }
 
             // 3. Live 4-Node Encrypted Tunnel Pipeline Schematic
             TunnelPipelineStrip(

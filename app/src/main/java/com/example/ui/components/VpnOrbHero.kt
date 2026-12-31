@@ -565,57 +565,136 @@ fun VpnOrbHero(
                     },
                     label = "orbIconState"
                 ) { st ->
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = when (st) {
-                                VpnConnectionState.CONNECTED -> Icons.Rounded.VerifiedUser
-                                VpnConnectionState.CONNECTING -> Icons.Rounded.Lock
-                                VpnConnectionState.DISCONNECTING -> Icons.Rounded.PowerSettingsNew
-                                VpnConnectionState.ERROR -> Icons.Rounded.Refresh
-                                VpnConnectionState.DISCONNECTED -> Icons.Rounded.PowerSettingsNew
-                            },
-                            contentDescription = when (st) {
-                                VpnConnectionState.CONNECTED -> "قطع اتصال VPN"
-                                VpnConnectionState.CONNECTING -> "در حال اتصال"
-                                else -> "اتصال VPN"
-                            },
-                            tint = when (st) {
-                                VpnConnectionState.ERROR -> AppleRed
-                                else -> Color.White
-                            },
-                            modifier = Modifier.size(44.dp)
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = when (st) {
-                                VpnConnectionState.CONNECTED -> "متصل"
-                                VpnConnectionState.CONNECTING -> "صبر کنید"
-                                VpnConnectionState.DISCONNECTING -> "در حال قطع"
-                                VpnConnectionState.ERROR -> "تلاش مجدد"
-                                VpnConnectionState.DISCONNECTED -> if (hasServerReady) "اتصال" else "دریافت سرور"
-                            },
-                            color = Color.White.copy(alpha = 0.96f),
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = when (st) {
-                                VpnConnectionState.CONNECTED -> "SECURED"
-                                VpnConnectionState.CONNECTING -> "HANDSHAKE"
-                                VpnConnectionState.DISCONNECTING -> "CLOSING"
-                                VpnConnectionState.ERROR -> "RETRY"
-                                VpnConnectionState.DISCONNECTED -> "INITIATE"
-                            },
-                            color = primaryColor,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 1.sp
-                        )
+                    if (st == VpnConnectionState.CONNECTED) {
+                        val flagGlyph = telemetry.activeFlag.ifBlank { "🌐" }
+                        val codeLabel = telemetry.exitCountryCode.ifBlank { "VPN" }.uppercase()
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier.size(72.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Animated rotating halo around country flag crest
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    rotate(degrees = -orbitAngle * 1.4f, pivot = center) {
+                                        drawArc(
+                                            brush = Brush.sweepGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    AppleGreen.copy(alpha = 0.75f),
+                                                    AppleTeal,
+                                                    Color.Transparent
+                                                ),
+                                                center = center
+                                            ),
+                                            startAngle = 0f,
+                                            sweepAngle = 240f,
+                                            useCenter = false,
+                                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(60.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF07131D).copy(alpha = 0.90f))
+                                        .border(1.dp, AppleGreen.copy(alpha = 0.55f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = flagGlyph,
+                                        fontSize = 36.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                                // Verified emerald shield badge pinned at bottom-right
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(AppleGreen)
+                                        .border(1.4.dp, Color(0xFF03080D), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = "اتصال تاییدشده",
+                                        tint = Color(0xFF02110B),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(AppleGreen.copy(alpha = 0.22f))
+                                    .border(0.6.dp, AppleGreen.copy(alpha = 0.65f), CircleShape)
+                                    .padding(horizontal = 9.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "$codeLabel • SECURED",
+                                    color = Color.White,
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = when (st) {
+                                    VpnConnectionState.CONNECTING -> Icons.Rounded.Lock
+                                    VpnConnectionState.DISCONNECTING -> Icons.Rounded.PowerSettingsNew
+                                    VpnConnectionState.ERROR -> Icons.Rounded.Refresh
+                                    else -> Icons.Rounded.PowerSettingsNew
+                                },
+                                contentDescription = when (st) {
+                                    VpnConnectionState.CONNECTING -> "در حال اتصال"
+                                    else -> "اتصال VPN"
+                                },
+                                tint = when (st) {
+                                    VpnConnectionState.ERROR -> AppleRed
+                                    else -> Color.White
+                                },
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = when (st) {
+                                    VpnConnectionState.CONNECTING -> "صبر کنید"
+                                    VpnConnectionState.DISCONNECTING -> "در حال قطع"
+                                    VpnConnectionState.ERROR -> "تلاش مجدد"
+                                    else -> if (hasServerReady) "اتصال" else "دریافت سرور"
+                                },
+                                color = Color.White.copy(alpha = 0.96f),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = when (st) {
+                                    VpnConnectionState.CONNECTING -> "HANDSHAKE"
+                                    VpnConnectionState.DISCONNECTING -> "CLOSING"
+                                    VpnConnectionState.ERROR -> "RETRY"
+                                    else -> "INITIATE"
+                                },
+                                color = primaryColor,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
                 }
             }
