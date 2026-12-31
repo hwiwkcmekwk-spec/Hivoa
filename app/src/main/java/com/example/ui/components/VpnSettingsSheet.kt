@@ -180,7 +180,7 @@ fun VpnSettingsSheetOverlay(
                                 }
                                 Column {
                                     Text(
-                                        text = "تنظیمات هسته توربو v4.0",
+                                        text = "تنظیمات هسته توربو v6.0",
                                         color = AppleTextPrimary,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -586,9 +586,9 @@ fun VpnSettingsSheetOverlay(
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                                             ) {
-                                                Text(text = app.emoji, fontSize = 13.sp)
+                                                AppBrandLogo(packageName = app.packageName, size = 20.dp)
                                                 Text(
                                                     text = app.label,
                                                     color = if (excluded) AppleGreen else AppleTextPrimary,

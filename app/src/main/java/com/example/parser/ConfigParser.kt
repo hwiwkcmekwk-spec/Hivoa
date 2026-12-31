@@ -658,6 +658,9 @@ object ConfigParser {
                                 "hysteria2", "hy2" -> ProtocolType.HYSTERIA2
                                 "tuic" -> ProtocolType.TUIC
                                 "anytls" -> ProtocolType.ANYTLS
+                                "wireguard", "wg" -> ProtocolType.WIREGUARD
+                                "socks", "socks5" -> ProtocolType.SOCKS
+                                "ssh" -> ProtocolType.SSH
                                 else -> continue
                             }
                             val (code, name, flag) = inferGeo(tag, server, "", "")

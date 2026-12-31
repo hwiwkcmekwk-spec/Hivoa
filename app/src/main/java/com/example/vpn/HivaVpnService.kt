@@ -30,6 +30,8 @@ import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionEvents
 import io.nekohasekai.libbox.ConnectionOwner
+import io.nekohasekai.libbox.ExchangeContext
+import io.nekohasekai.libbox.Func
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LocalDNSTransport
@@ -58,8 +60,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface as JavaNetworkInterface
+import java.net.UnknownHostException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -350,7 +356,22 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             val overrideOptions = OverrideOptions().apply {
                 autoRedirect = false
             }
-            server.startOrReloadService(effectiveJson, overrideOptions)
+            try {
+                server.startOrReloadService(effectiveJson, overrideOptions)
+            } catch (startErr: Throwable) {
+                Log.w(TAG, "Primary startOrReloadService failed, retrying safe fallback: ${startErr.message}")
+                if (!fallbackJson.isNullOrBlank() && effectiveJson != fallbackJson) {
+                    CoreLogBuffer.warn("FALLBACK", "Runtime start failed, retrying gVisor+DoH safe mode")
+                    server.checkConfig(fallbackJson)
+                    effectiveJson = fallbackJson
+                    effectiveEngineLabel = "GVISOR · DoH (ایمن)"
+                    currentEngineLabel = effectiveEngineLabel
+                    currentConfigJson = fallbackJson
+                    server.startOrReloadService(fallbackJson, overrideOptions)
+                } else {
+                    throw startErr
+                }
+            }
 
             if (isStopping.get()) {
                 stopVpnInternal()
@@ -585,26 +606,39 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun extractOutboundServerHost(configJson: String?, targetTag: String?): String? {
         if (configJson.isNullOrBlank()) return null
         return runCatching {
-            val outbounds = JSONObject(configJson).optJSONArray("outbounds") ?: return null
-            // First try exact targetTag match (e.g., node_2 from urltest group.selected)
-            if (!targetTag.isNullOrBlank()) {
+            val root = JSONObject(configJson)
+            val outbounds = root.optJSONArray("outbounds")
+            if (outbounds != null) {
+                // First try exact targetTag match (e.g., node_2 from urltest group.selected)
+                if (!targetTag.isNullOrBlank()) {
+                    for (i in 0 until outbounds.length()) {
+                        val obj = outbounds.optJSONObject(i) ?: continue
+                        if (obj.optString("tag") == targetTag) {
+                            val srv = obj.optString("server").trim()
+                            if (srv.isNotBlank()) return srv
+                        }
+                    }
+                }
+                // Next try single proxy outbound or first node_* outbound
                 for (i in 0 until outbounds.length()) {
                     val obj = outbounds.optJSONObject(i) ?: continue
-                    if (obj.optString("tag") == targetTag) {
+                    val tag = obj.optString("tag")
+                    val type = obj.optString("type")
+                    if (type in setOf("selector", "urltest", "direct", "block", "dns")) continue
+                    if (tag == SingBoxConfigBuilder.OUTBOUND_PROXY_TAG || tag.startsWith("node_")) {
                         val srv = obj.optString("server").trim()
                         if (srv.isNotBlank()) return srv
                     }
                 }
             }
-            // Next try single proxy outbound or first node_* outbound
-            for (i in 0 until outbounds.length()) {
-                val obj = outbounds.optJSONObject(i) ?: continue
-                val tag = obj.optString("tag")
-                val type = obj.optString("type")
-                if (type in setOf("selector", "urltest", "direct", "block", "dns")) continue
-                if (tag == SingBoxConfigBuilder.OUTBOUND_PROXY_TAG || tag.startsWith("node_")) {
-                    val srv = obj.optString("server").trim()
-                    if (srv.isNotBlank()) return srv
+            // Fallback: check WireGuard endpoints array
+            val endpoints = root.optJSONArray("endpoints")
+            if (endpoints != null) {
+                for (i in 0 until endpoints.length()) {
+                    val ep = endpoints.optJSONObject(i) ?: continue
+                    val peers = ep.optJSONArray("peers") ?: continue
+                    val peerAddr = peers.optJSONObject(0)?.optString("address")?.trim().orEmpty()
+                    if (peerAddr.isNotBlank()) return peerAddr
                 }
             }
             null
@@ -1118,7 +1152,61 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun includeAllNetworks(): Boolean = false
 
-    override fun localDNSTransport(): LocalDNSTransport? = null
+    private val androidLocalDns = object : LocalDNSTransport {
+        override fun raw(): Boolean = false
+
+        override fun exchange(ctx: ExchangeContext?, message: ByteArray?) {
+            ctx?.errorCode(2)
+        }
+
+        override fun lookup(ctx: ExchangeContext?, network: String?, domain: String?) {
+            if (ctx == null || domain.isNullOrBlank()) {
+                ctx?.errorCode(3)
+                return
+            }
+            val cancelled = AtomicBoolean(false)
+            runCatching {
+                ctx.onCancel(object : Func {
+                    override fun invoke() {
+                        cancelled.set(true)
+                    }
+                })
+            }
+            serviceScope.launch {
+                if (cancelled.get()) return@launch
+                try {
+                    val underlying = activeUnderlyingNetwork ?: connectivityManager.activeNetwork
+                    val caps = underlying?.let { connectivityManager.getNetworkCapabilities(it) }
+                    val addrs: Array<InetAddress> = if (underlying != null && caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                        runCatching { underlying.getAllByName(domain) }
+                            .getOrElse { InetAddress.getAllByName(domain) }
+                    } else {
+                        InetAddress.getAllByName(domain)
+                    }
+                    if (cancelled.get()) return@launch
+                    val net = network.orEmpty().lowercase()
+                    val filtered = when {
+                        net.contains("ip4") && !net.contains("ip6") -> addrs.filterIsInstance<Inet4Address>()
+                        net.contains("ip6") && !net.contains("ip4") -> addrs.filterIsInstance<Inet6Address>()
+                        else -> addrs.toList()
+                    }
+                    val list = if (filtered.isNotEmpty()) filtered else addrs.toList()
+                    val joined = list.mapNotNull { it.hostAddress?.substringBefore("%") }.joinToString("\n")
+                    if (joined.isBlank()) {
+                        ctx.errorCode(3)
+                    } else {
+                        ctx.success(joined)
+                    }
+                } catch (_: UnknownHostException) {
+                    if (!cancelled.get()) runCatching { ctx.errorCode(3) }
+                } catch (_: Throwable) {
+                    if (!cancelled.get()) runCatching { ctx.errorCode(2) }
+                }
+            }
+        }
+    }
+
+    override fun localDNSTransport(): LocalDNSTransport = androidLocalDns
 
     override fun readWIFIState(): WIFIState? = null
 

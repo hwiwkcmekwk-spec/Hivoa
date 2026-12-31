@@ -74,7 +74,7 @@ object SingBoxConfigBuilder {
         settings: VpnSettings = VpnSettings(),
         chainRelayConfig: ProxyConfig? = null
     ): String {
-        val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null && chainRelayConfig.id != config.id) {
+        val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null && chainRelayConfig.id != config.id && chainRelayConfig.protocol != ProtocolType.WIREGUARD) {
             runCatching {
                 buildOutbound(
                     config = chainRelayConfig,
@@ -85,17 +85,30 @@ object SingBoxConfigBuilder {
         } else {
             null
         }
-        val outbound = buildOutbound(config, OUTBOUND_PROXY_TAG, settings)
-        if (relayOutbound != null) {
-            outbound.put("detour", OUTBOUND_RELAY_TAG)
+        return if (config.protocol == ProtocolType.WIREGUARD) {
+            val endpoint = buildWireGuardEndpoint(config, OUTBOUND_PROXY_TAG)
+            assembleConfigJson(
+                proxyOutbounds = emptyList(),
+                autoTags = emptyList(),
+                relayOutbound = null,
+                endpoints = listOf(endpoint),
+                includeTun = includeTun,
+                settings = settings
+            )
+        } else {
+            val outbound = buildOutbound(config, "node_1", settings)
+            if (relayOutbound != null) {
+                outbound.put("detour", OUTBOUND_RELAY_TAG)
+            }
+            assembleConfigJson(
+                proxyOutbounds = listOf(outbound),
+                autoTags = emptyList(),
+                relayOutbound = relayOutbound,
+                endpoints = emptyList(),
+                includeTun = includeTun,
+                settings = settings
+            )
         }
-        return assembleConfigJson(
-            proxyOutbounds = listOf(outbound),
-            autoTags = emptyList(),
-            relayOutbound = relayOutbound,
-            includeTun = includeTun,
-            settings = settings
-        )
     }
 
     /**
@@ -124,9 +137,10 @@ object SingBoxConfigBuilder {
         val tags = mutableListOf<String>()
 
         for (cfg in candidates) {
-            if (built.size >= 20) break
+            if (built.size >= 16) break
             if (relayOutbound != null && cfg.id == chainRelayConfig?.id) continue
-            // Proactively skip XHTTP/SplitHTTP nodes so they never poison the auto-failover group
+            // Skip XHTTP/SplitHTTP and WireGuard endpoints in mixed urltest auto-failover group
+            if (cfg.protocol == ProtocolType.WIREGUARD) continue
             if (cfg.network.equals("xhttp", ignoreCase = true) || cfg.network.equals("splithttp", ignoreCase = true)) continue
             val tag = "node_${built.size + 1}"
             val out = try {
@@ -148,11 +162,11 @@ object SingBoxConfigBuilder {
         }
 
         if (built.size == 1) {
-            built[0].put("tag", OUTBOUND_PROXY_TAG)
             val json = assembleConfigJson(
                 proxyOutbounds = built,
                 autoTags = emptyList(),
                 relayOutbound = relayOutbound,
+                endpoints = emptyList(),
                 includeTun = includeTun,
                 settings = settings
             )
@@ -163,6 +177,7 @@ object SingBoxConfigBuilder {
             proxyOutbounds = built,
             autoTags = tags,
             relayOutbound = relayOutbound,
+            endpoints = emptyList(),
             includeTun = includeTun,
             settings = settings
         )
@@ -192,6 +207,7 @@ object SingBoxConfigBuilder {
         proxyOutbounds: List<JSONObject>,
         autoTags: List<String>,
         relayOutbound: JSONObject?,
+        endpoints: List<JSONObject> = emptyList(),
         includeTun: Boolean,
         settings: VpnSettings
     ): String {
@@ -204,13 +220,14 @@ object SingBoxConfigBuilder {
                 .put("timestamp", true)
         )
 
-        // DNS Configuration: Custom DoH/DoT/DoQ OR FakeIP (zero-wait!)
+        // DNS Configuration: Custom DoH/DoT/DoQ + Android LocalDNSTransport OR FakeIP
         val dnsServers = JSONArray()
             .put(buildCustomRemoteDnsServer(settings.customDnsUrl))
             .put(
                 JSONObject()
                     .put("tag", "local_dns")
                     .put("type", "local")
+                    .put("detour", OUTBOUND_DIRECT_TAG)
             )
 
         val dnsRules = JSONArray()
@@ -277,6 +294,12 @@ object SingBoxConfigBuilder {
         }
         root.put("inbounds", inbounds)
 
+        if (endpoints.isNotEmpty()) {
+            val epArr = JSONArray()
+            endpoints.forEach { epArr.put(it) }
+            root.put("endpoints", epArr)
+        }
+
         val outbounds = JSONArray()
         if (autoTags.size > 1) {
             val tagsArr = JSONArray()
@@ -298,9 +321,20 @@ object SingBoxConfigBuilder {
                     .put("tag", OUTBOUND_AUTO_TAG)
                     .put("outbounds", tagsArr)
                     .put("url", "https://cp.cloudflare.com/generate_204")
-                    .put("interval", "60s")
-                    .put("tolerance", 80)
-                    .put("interrupt_exist_connections", true)
+                    .put("interval", "2m")
+                    .put("tolerance", 150)
+                    .put("idle_timeout", "30m")
+                    .put("interrupt_exist_connections", false)
+            )
+        } else if (proxyOutbounds.size == 1 && endpoints.isEmpty()) {
+            // Wrap single node in a 1-item selector so CommandClient.urlTest("proxy") works natively!
+            val nodeTag = proxyOutbounds[0].optString("tag").ifBlank { "node_1" }
+            outbounds.put(
+                JSONObject()
+                    .put("type", "selector")
+                    .put("tag", OUTBOUND_PROXY_TAG)
+                    .put("outbounds", JSONArray().put(nodeTag))
+                    .put("default", nodeTag)
             )
         }
         proxyOutbounds.forEach { outbounds.put(it) }
@@ -406,6 +440,7 @@ object SingBoxConfigBuilder {
             .put("server", config.server.trim())
             .put("server_port", config.port)
             .put("uuid", uuid)
+            .put("packet_encoding", params["packetencoding"]?.trim()?.ifBlank { "xudp" } ?: "xudp")
 
         val flow = params["flow"].orEmpty().trim()
         if (flow.isNotBlank()) {
@@ -644,10 +679,9 @@ object SingBoxConfigBuilder {
             .put("type", "hysteria2")
             .put("tag", tag)
             .put("server", config.server.trim())
-            .put("server_port", config.port)
             .put("password", password)
 
-        // Native Hysteria2 port-hopping support (e.g. mport=20000-40000) to evade UDP port blocking
+        // Native Hysteria2 port-hopping support (never send both server_port and server_ports!)
         val mport = params["mport"].orEmpty().trim()
         if (mport.isNotBlank()) {
             val portsArr = JSONArray()
@@ -658,7 +692,11 @@ object SingBoxConfigBuilder {
             if (portsArr.length() > 0) {
                 out.put("server_ports", portsArr)
                 out.put("hop_interval", "30s")
+            } else {
+                out.put("server_port", config.port)
             }
+        } else {
+            out.put("server_port", config.port)
         }
 
         val upMbps = params["upmbps"]?.toIntOrNull()
@@ -746,7 +784,7 @@ object SingBoxConfigBuilder {
         return out
     }
 
-    private fun buildWireGuardOutbound(config: ProxyConfig, tag: String): JSONObject {
+    private fun buildWireGuardEndpoint(config: ProxyConfig, tag: String): JSONObject {
         val params = extractQueryParams(config.rawUri)
         val privateKey = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
         val peerPublicKey = params["publickey"].orEmpty().ifBlank { params["pbk"].orEmpty() }.ifBlank { config.sni }.trim()
@@ -758,27 +796,35 @@ object SingBoxConfigBuilder {
         rawAddr.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { addr ->
             localAddresses.put(if (addr.contains("/")) addr else if (addr.contains(":")) "$addr/128" else "$addr/32")
         }
-        val out = JSONObject()
-            .put("type", "wireguard")
-            .put("tag", tag)
-            .put("server", config.server.trim())
-            .put("server_port", config.port)
-            .put("local_address", localAddresses)
-            .put("private_key", privateKey)
-            .put("peer_public_key", peerPublicKey)
-            .put("mtu", params["mtu"]?.toIntOrNull()?.coerceIn(1280, 1420) ?: 1280)
+        val peer = JSONObject()
+            .put("address", config.server.trim())
+            .put("port", config.port)
+            .put("public_key", peerPublicKey)
+            .put("allowed_ips", JSONArray().put("0.0.0.0/0").put("::/0"))
 
         val psk = params["presharedkey"].orEmpty().ifBlank { params["psk"].orEmpty() }.trim()
-        if (psk.isNotBlank()) out.put("pre_shared_key", psk)
+        if (psk.isNotBlank()) peer.put("pre_shared_key", psk)
 
         val reservedStr = params["reserved"].orEmpty().ifBlank { config.hostHeader }.trim()
         if (reservedStr.isNotBlank()) {
             val nums = reservedStr.split(",").mapNotNull { it.trim().toIntOrNull() }
             if (nums.size == 3) {
-                out.put("reserved", JSONArray().apply { nums.forEach { put(it) } })
+                peer.put("reserved", JSONArray().apply { nums.forEach { put(it) } })
             }
         }
-        return out
+
+        return JSONObject()
+            .put("type", "wireguard")
+            .put("tag", tag)
+            .put("system", false)
+            .put("address", localAddresses)
+            .put("private_key", privateKey)
+            .put("mtu", params["mtu"]?.toIntOrNull()?.coerceIn(1280, 1420) ?: 1280)
+            .put("peers", JSONArray().put(peer))
+    }
+
+    private fun buildWireGuardOutbound(config: ProxyConfig, tag: String): JSONObject {
+        return buildWireGuardEndpoint(config, tag)
     }
 
     private fun buildSocksOutbound(config: ProxyConfig, tag: String): JSONObject {
@@ -825,12 +871,16 @@ object SingBoxConfigBuilder {
                     val host = hostPort.substringBefore(":").ifBlank { "1.1.1.1" }
                     val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
                     obj.put("type", "tls").put("server", host).put("server_port", port)
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
+                    obj
                 }
                 trimmed.startsWith("quic://", ignoreCase = true) -> {
                     val hostPort = trimmed.substringAfter("://").substringBefore("/")
                     val host = hostPort.substringBefore(":").ifBlank { "dns.adguard-dns.com" }
                     val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
                     obj.put("type", "quic").put("server", host).put("server_port", port)
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
+                    obj
                 }
                 trimmed.startsWith("https://", ignoreCase = true) -> {
                     val afterScheme = trimmed.substringAfter("://")
@@ -842,6 +892,7 @@ object SingBoxConfigBuilder {
                     if (path != "/dns-query" && path.isNotBlank()) {
                         obj.put("path", path)
                     }
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
                     obj
                 }
                 else -> obj.put("type", "https").put("server", "1.1.1.1").put("server_port", 443)
@@ -948,11 +999,22 @@ object SingBoxConfigBuilder {
     ): JSONObject? {
         return when (network.lowercase().trim()) {
             "ws", "websocket" -> {
+                var cleanPath = normalizeWsPath(path)
+                var maxEarlyData = 0
+                val edMatch = Regex("""[?&]ed=(\d+)""").find(cleanPath)
+                if (edMatch != null) {
+                    maxEarlyData = edMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 8192) ?: 0
+                    cleanPath = cleanPath.replace(edMatch.value, "").trimEnd('?', '&').ifBlank { "/" }
+                }
                 val ws = JSONObject()
                     .put("type", "ws")
-                    .put("path", normalizeWsPath(path))
+                    .put("path", cleanPath)
                 if (host.isNotBlank()) {
                     ws.put("headers", JSONObject().put("Host", host.trim()))
+                }
+                if (maxEarlyData > 0) {
+                    ws.put("max_early_data", maxEarlyData)
+                    ws.put("early_data_header_name", "Sec-WebSocket-Protocol")
                 }
                 ws
             }

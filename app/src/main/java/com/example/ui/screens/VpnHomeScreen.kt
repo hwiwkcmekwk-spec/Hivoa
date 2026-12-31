@@ -57,6 +57,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.IpLocationInfo
 import com.example.model.ProxyConfig
 import com.example.ui.components.ActiveExitCountryBanner
+import com.example.ui.components.AppBrandLogo
 import com.example.ui.components.BreathingStatusDot
 import com.example.ui.components.LiveTrafficWaveChart
 import com.example.ui.components.MatrixGlyphRainBackdrop
@@ -126,6 +130,7 @@ fun VpnHomeScreen(
 ) {
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
+    val homeContext = LocalContext.current
     val state = telemetry.state
     val isConnected = state == VpnConnectionState.CONNECTED
 
@@ -296,7 +301,7 @@ fun VpnHomeScreen(
                         }
                     }
 
-                    // v4.0 Cyber Power Tools Button (48.dp touch target)
+                    // v6.0 Cyber Power Tools Button (48.dp touch target)
                     Surface(
                         shape = CircleShape,
                         color = Color(0xFF060B12).copy(alpha = 0.94f),
@@ -313,7 +318,7 @@ fun VpnHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "ابزارهای پیشرفته v4.0",
+                                contentDescription = "ابزارهای پیشرفته v6.0",
                                 tint = AppleTeal,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -736,6 +741,102 @@ fun VpnHomeScreen(
                     },
                     modifier = Modifier.testTag("quick_pill_more")
                 )
+            }
+
+            // 9. Clean Branded Official Channels Row (Authentic Telegram & Rubika Logos)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF060D16).copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.8.dp, Color(0xFF2AABEE).copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .clickable {
+                            haptics.tap()
+                            runCatching {
+                                homeContext.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/By_Hiva"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        .testTag("home_telegram_channel_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        AppBrandLogo(packageName = "org.telegram.messenger", size = 26.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "کانال تلگرام",
+                                color = AppleTextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "@By_Hiva",
+                                color = Color(0xFF2AABEE),
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF0A100D).copy(alpha = 0.94f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.8.dp, Color(0xFF68B82E).copy(alpha = 0.48f), RoundedCornerShape(16.dp))
+                        .clickable {
+                            haptics.tap()
+                            runCatching {
+                                homeContext.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://rubika.ir/By_Hiva"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        .testTag("home_rubika_channel_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        AppBrandLogo(packageName = "ir.resaneh1.iptv", size = 26.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "کانال روبیکا",
+                                color = AppleTextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "@By_Hiva",
+                                color = Color(0xFF68B82E),
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }

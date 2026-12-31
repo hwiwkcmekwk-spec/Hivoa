@@ -36,20 +36,24 @@ enum class ConnectionPreset(
 data class BypassAppPreset(
     val packageName: String,
     val label: String,
-    val emoji: String
+    val emoji: String = ""
 )
 
 val POPULAR_BYPASS_APPS: List<BypassAppPreset> = listOf(
-    BypassAppPreset("ir.resaneh1.iptv", "روبیکا", "🟢"),
-    BypassAppPreset("ir.eitaa.messenger", "ایتا", "🟠"),
-    BypassAppPreset("ir.nasim", "بله", "🔵"),
-    BypassAppPreset("cab.snapp.passenger", "اسنپ", "🟩"),
-    BypassAppPreset("com.digikala", "دیجی‌کالا", "🔴"),
-    BypassAppPreset("com.aparat", "آپارات", "🌸"),
-    BypassAppPreset("com.samanpr.blu", "بلوبانک", "💙"),
-    BypassAppPreset("com.sibche.aspardproject.app", "آپ", "⚪"),
-    BypassAppPreset("ir.divar", "دیوار", "🟤"),
-    BypassAppPreset("com.tapsi.passenger", "تپسی", "🟧")
+    BypassAppPreset("ir.resaneh1.iptv", "روبیکا"),
+    BypassAppPreset("ir.eitaa.messenger", "ایتا"),
+    BypassAppPreset("ir.nasim", "بله"),
+    BypassAppPreset("org.telegram.messenger", "تلگرام"),
+    BypassAppPreset("com.whatsapp", "واتساپ"),
+    BypassAppPreset("com.instagram.android", "اینستاگرام"),
+    BypassAppPreset("com.google.android.youtube", "یوتیوب"),
+    BypassAppPreset("cab.snapp.passenger", "اسنپ"),
+    BypassAppPreset("com.digikala", "دیجی‌کالا"),
+    BypassAppPreset("com.aparat", "آپارات"),
+    BypassAppPreset("com.samanpr.blu", "بلوبانک"),
+    BypassAppPreset("com.sibche.aspardproject.app", "آپ"),
+    BypassAppPreset("ir.divar", "دیوار"),
+    BypassAppPreset("com.tapsi.passenger", "تپسی")
 )
 
 data class DnsPreset(
@@ -68,17 +72,17 @@ val DNS_PRESETS: List<DnsPreset> = listOf(
 
 data class VpnSettings(
     val autoBestMode: Boolean = true,
-    val stackMode: TunStackMode = TunStackMode.MIXED,
+    val stackMode: TunStackMode = TunStackMode.GVISOR,
     val dnsMode: DnsMode = DnsMode.DOH,
     val routingMode: RoutingMode = RoutingMode.SMART_BYPASS,
-    val mtu: Int = 1400,
+    val mtu: Int = 1380,
     val tcpFastOpen: Boolean = false,
     val enableMultiplex: Boolean = false,
     val enableTlsFragment: Boolean = false,
     val utlsFingerprint: String = "chrome",
     val enableIpv6: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
-    // v4.0–v5.0 Flagship Power Options
+    // v6.0 Flagship Power Options
     val enableEch: Boolean = false,
     val echQueryDomain: String = "cloudflare-ech.com",
     val enableAdBlock: Boolean = false,
@@ -99,7 +103,7 @@ data class VpnSettings(
             mtu = 1380,
             tcpFastOpen = false,
             enableMultiplex = false,
-            enableTlsFragment = true,
+            enableTlsFragment = false,
             enableEch = false,
             enableAdBlock = false,
             utlsFingerprint = "chrome",
@@ -163,7 +167,8 @@ data class VpnSettings(
 }
 
 object VpnSettingsStore {
-    private const val PREFS_NAME = "hiva_vpn_settings_v3"
+    private const val LEGACY_PREFS_NAME = "hiva_vpn_settings_v3"
+    private const val PREFS_NAME = "hiva_vpn_settings_v6"
     private const val KEY_AUTO_BEST = "auto_best_mode"
     private const val KEY_STACK = "stack_mode"
     private const val KEY_DNS = "dns_mode"
@@ -196,16 +201,57 @@ object VpnSettingsStore {
     fun load(context: Context) {
         if (loaded) return
         loaded = true
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val stackId = prefs.getString(KEY_STACK, TunStackMode.MIXED.id)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_STACK)) {
+            // One-time clean migration from v3/v5: preserve harmless user lists, reset broken carrier flags
+            val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            val migratedExcluded = legacy.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet()
+            val migratedPinned = legacy.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet()
+            val migratedAutoBest = legacy.getBoolean(KEY_AUTO_BEST, true)
+            val migratedSync = legacy.getInt(KEY_AUTO_SYNC_HOURS, 0)
+            val clean = VpnSettings(
+                autoBestMode = migratedAutoBest,
+                excludedPackages = migratedExcluded,
+                pinnedConfigIds = migratedPinned,
+                autoSyncHours = migratedSync
+            )
+            _settings.value = clean
+            prefs.edit()
+                .putBoolean(KEY_AUTO_BEST, clean.autoBestMode)
+                .putString(KEY_STACK, clean.stackMode.id)
+                .putString(KEY_DNS, clean.dnsMode.id)
+                .putString(KEY_ROUTING, clean.routingMode.id)
+                .putInt(KEY_MTU, clean.mtu)
+                .putBoolean(KEY_TFO, false)
+                .putBoolean(KEY_MUX, false)
+                .putBoolean(KEY_FRAGMENT, false)
+                .putString(KEY_FP, clean.utlsFingerprint)
+                .putBoolean(KEY_IPV6, false)
+                .putStringSet(KEY_EXCLUDED, clean.excludedPackages)
+                .putBoolean(KEY_ECH, false)
+                .putString(KEY_ECH_DOMAIN, clean.echQueryDomain)
+                .putBoolean(KEY_ADBLOCK, false)
+                .putString(KEY_CUSTOM_DNS, clean.customDnsUrl)
+                .putBoolean(KEY_LAN_SHARE, false)
+                .putInt(KEY_LAN_PORT, clean.effectiveLanPort)
+                .putBoolean(KEY_MULTI_HOP, false)
+                .putString(KEY_CHAIN_RELAY_ID, "")
+                .putStringSet(KEY_PINNED_IDS, clean.pinnedConfigIds)
+                .putInt(KEY_AUTO_SYNC_HOURS, clean.autoSyncHours)
+                .putString(KEY_ACTIVE_PRESET, clean.activePresetId)
+                .apply()
+            return
+        }
+        val stackId = prefs.getString(KEY_STACK, TunStackMode.GVISOR.id)
         val dnsId = prefs.getString(KEY_DNS, DnsMode.DOH.id)
         val routeId = prefs.getString(KEY_ROUTING, RoutingMode.SMART_BYPASS.id)
         _settings.value = VpnSettings(
             autoBestMode = prefs.getBoolean(KEY_AUTO_BEST, true),
-            stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.MIXED,
+            stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.GVISOR,
             dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.DOH,
             routingMode = RoutingMode.entries.firstOrNull { it.id == routeId } ?: RoutingMode.SMART_BYPASS,
-            mtu = prefs.getInt(KEY_MTU, 1400).coerceIn(1280, 1500),
+            mtu = prefs.getInt(KEY_MTU, 1380).coerceIn(1280, 1500),
             tcpFastOpen = prefs.getBoolean(KEY_TFO, false),
             enableMultiplex = prefs.getBoolean(KEY_MUX, false),
             enableTlsFragment = prefs.getBoolean(KEY_FRAGMENT, false),
