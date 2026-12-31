@@ -83,10 +83,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Flagship Spatial Liquid Glass VPN Power Orb.
- * Combines a lightweight rotating 3D globe backdrop, counter-rotating orbital rings,
- * traveling data-packet particles, breathing volumetric aura, specular glass orb core,
- * and live session timer.
+ * Flagship Cyber-Ops Quantum Reactor VPN Power Core.
+ * Features:
+ * - Rotating 3D wireframe globe backdrop + orbiting node beacons
+ * - Calibrated precision compass ticks + counter-rotating dashed orbital rings
+ * - Sweeping threat-defense sonar radar arc when CONNECTED / CONNECTING
+ * - Inward-streaming handshake particles during CONNECTING
+ * - Octagonal specular holographic glass core with micro-haptics & live timer
  */
 @Composable
 fun VpnOrbHero(
@@ -108,32 +111,32 @@ fun VpnOrbHero(
             VpnConnectionState.ERROR -> AppleRed
             VpnConnectionState.DISCONNECTED -> paletteColors.accent
         },
-        animationSpec = tween(550),
+        animationSpec = tween(520),
         label = "orbPrimaryColor"
     )
 
     val secondaryColor by animateColorAsState(
         targetValue = when (state) {
-            VpnConnectionState.CONNECTED -> Color(0xFF00E5A0)
-            VpnConnectionState.CONNECTING -> paletteColors.accent
+            VpnConnectionState.CONNECTED -> Color(0xFF00F5A0)
+            VpnConnectionState.CONNECTING -> Color(0xFF00D4FF)
             VpnConnectionState.DISCONNECTING -> Color(0xFFFFB74D)
-            VpnConnectionState.ERROR -> Color(0xFFFF7A6B)
+            VpnConnectionState.ERROR -> Color(0xFFFF6B6B)
             VpnConnectionState.DISCONNECTED -> paletteColors.secondaryAccent
         },
-        animationSpec = tween(550),
+        animationSpec = tween(520),
         label = "orbSecondaryColor"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "vpnOrbMotion")
+    val infiniteTransition = rememberInfiniteTransition(label = "vpnReactorMotion")
     val orbitAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(
                 durationMillis = when (state) {
-                    VpnConnectionState.CONNECTING -> 2200
-                    VpnConnectionState.CONNECTED -> 9000
-                    else -> 24000
+                    VpnConnectionState.CONNECTING -> 1900
+                    VpnConnectionState.CONNECTED -> 7600
+                    else -> 21000
                 },
                 easing = LinearEasing
             ),
@@ -146,28 +149,40 @@ fun VpnOrbHero(
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 3200 else 16000,
+                durationMillis = if (state == VpnConnectionState.CONNECTING) 2800 else 14000,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
         label = "counterOrbitAngle"
     )
+    val sonarSweep by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (state == VpnConnectionState.CONNECTING) 2000 else 5400,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sonarSweep"
+    )
     val globePhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 28000, easing = LinearEasing),
+            animation = tween(durationMillis = 26000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "globePhase"
     )
     val breathe by infiniteTransition.animateFloat(
         initialValue = 0.92f,
-        targetValue = 1.08f,
+        targetValue = 1.09f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 950 else 2800,
+                durationMillis = if (state == VpnConnectionState.CONNECTING) 900 else 2500,
                 easing = FastOutSlowInEasing
             ),
             repeatMode = RepeatMode.Reverse
@@ -179,8 +194,8 @@ fun VpnOrbHero(
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 1400 else 2600,
-                easing = FastOutSlowInEasing
+                durationMillis = if (state == VpnConnectionState.CONNECTING) 1250 else 2400,
+                easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
         ),
@@ -189,11 +204,11 @@ fun VpnOrbHero(
 
     val orbScale by animateFloatAsState(
         targetValue = when (state) {
-            VpnConnectionState.CONNECTED -> 1.03f
-            VpnConnectionState.CONNECTING -> 0.98f
+            VpnConnectionState.CONNECTED -> 1.04f
+            VpnConnectionState.CONNECTING -> 0.97f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
         label = "orbScale"
     )
 
@@ -217,29 +232,40 @@ fun VpnOrbHero(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(268.dp),
+            modifier = Modifier.size(282.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Ambient rotating 3D globe wireframe + orbital arcs + volumetric glow
+            // Outer HUD targeting brackets framing the reactor chamber
+            Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp)) {
+                drawHudCorners(
+                    color = primaryColor.copy(
+                        alpha = if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) 0.58f else 0.24f
+                    ),
+                    cornerLength = 18.dp,
+                    strokeWidth = 1.6.dp
+                )
+            }
+
+            // Ambient rotating 3D globe + calibrated tick dial + sonar sweep + quantum particles
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val maxR = size.minDimension / 2f
                 val orbR = 76.dp.toPx()
 
                 // 1. Volumetric breathing radial aura
-                val auraR = maxR * (if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) 0.98f else 0.85f) * breathe
+                val auraR = maxR * (if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) 1.0f else 0.86f) * breathe
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
                             primaryColor.copy(
                                 alpha = when (state) {
-                                    VpnConnectionState.CONNECTED -> 0.28f
-                                    VpnConnectionState.CONNECTING -> 0.24f
-                                    VpnConnectionState.ERROR -> 0.20f
-                                    else -> 0.14f
+                                    VpnConnectionState.CONNECTED -> 0.34f
+                                    VpnConnectionState.CONNECTING -> 0.28f
+                                    VpnConnectionState.ERROR -> 0.22f
+                                    else -> 0.16f
                                 }
                             ),
-                            secondaryColor.copy(alpha = 0.06f),
+                            secondaryColor.copy(alpha = 0.08f),
                             Color.Transparent
                         ),
                         center = center,
@@ -249,20 +275,19 @@ fun VpnOrbHero(
                     center = center
                 )
 
-                // 2. Subtle 3D global latitude/longitude sphere behind orb
-                val globeR = maxR * 0.90f
+                // 2. Subtle 3D global latitude/longitude wireframe sphere behind reactor
+                val globeR = maxR * 0.88f
                 val gridAlpha = when (state) {
-                    VpnConnectionState.CONNECTED -> 0.16f
-                    VpnConnectionState.CONNECTING -> 0.14f
-                    else -> 0.08f
+                    VpnConnectionState.CONNECTED -> 0.19f
+                    VpnConnectionState.CONNECTING -> 0.16f
+                    else -> 0.09f
                 }
                 drawCircle(
-                    color = primaryColor.copy(alpha = gridAlpha * 0.7f),
+                    color = primaryColor.copy(alpha = gridAlpha * 0.72f),
                     radius = globeR,
                     center = center,
                     style = Stroke(width = 0.8.dp.toPx())
                 )
-                // Latitude ellipses
                 val latLevels = floatArrayOf(-0.62f, -0.32f, 0f, 0.32f, 0.62f)
                 for (lat in latLevels) {
                     val y = center.y + lat * globeR
@@ -275,20 +300,18 @@ fun VpnOrbHero(
                         style = Stroke(width = 0.65.dp.toPx())
                     )
                 }
-                // Rotating meridians
                 for (i in 0 until 4) {
                     val lon = globePhase + i * (PI.toFloat() / 4f)
                     val rx = kotlin.math.abs(cos(lon)) * globeR
                     if (rx > 4f) {
                         drawOval(
-                            color = secondaryColor.copy(alpha = gridAlpha * 0.5f),
+                            color = secondaryColor.copy(alpha = gridAlpha * 0.55f),
                             topLeft = Offset(center.x - rx, center.y - globeR),
                             size = Size(rx * 2f, globeR * 2f),
                             style = Stroke(width = 0.65.dp.toPx())
                         )
                     }
                 }
-                // Orbiting subtle globe node dots
                 for (i in 0 until 6) {
                     val a = globePhase * 1.4f + i * (2f * PI.toFloat() / 6f)
                     val lat = sin(i * 1.3f) * 0.55f
@@ -297,18 +320,56 @@ fun VpnOrbHero(
                     val py = center.y + lat * globeR + sin(a) * ringR * 0.14f
                     val frontFactor = ((sin(a) + 1f) / 2f).coerceIn(0.2f, 1f)
                     drawCircle(
-                        color = primaryColor.copy(alpha = gridAlpha * 2.4f * frontFactor),
-                        radius = 2.dp.toPx() * (0.7f + 0.5f * frontFactor),
+                        color = primaryColor.copy(alpha = gridAlpha * 2.6f * frontFactor),
+                        radius = 2.1.dp.toPx() * (0.7f + 0.5f * frontFactor),
                         center = Offset(px, py)
                     )
                 }
 
-                // 3. Expanding concentric ripple rings when connecting/connected
+                // 3. Sweeping threat-defense sonar radar wedge when CONNECTED / CONNECTING
                 if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
+                    rotate(degrees = sonarSweep, pivot = center) {
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Transparent,
+                                    primaryColor.copy(alpha = 0.18f),
+                                    secondaryColor.copy(alpha = 0.30f)
+                                ),
+                                center = center
+                            ),
+                            startAngle = 290f,
+                            sweepAngle = 70f,
+                            useCenter = true,
+                            topLeft = Offset(center.x - globeR, center.y - globeR),
+                            size = Size(globeR * 2f, globeR * 2f)
+                        )
+                    }
+                }
+
+                // 4. Precision calibrated compass tick marks around outer perimeter
+                val tickOuter = maxR * 0.94f
+                for (t in 0 until 36) {
+                    val deg = t * 10.0
+                    val rad = Math.toRadians(deg)
+                    val isMajor = t % 3 == 0
+                    val innerR = tickOuter - (if (isMajor) 7.dp.toPx() else 3.5.dp.toPx())
+                    drawLine(
+                        color = primaryColor.copy(alpha = if (isMajor) 0.45f else 0.18f),
+                        start = Offset(center.x + cos(rad).toFloat() * innerR, center.y + sin(rad).toFloat() * innerR),
+                        end = Offset(center.x + cos(rad).toFloat() * tickOuter, center.y + sin(rad).toFloat() * tickOuter),
+                        strokeWidth = (if (isMajor) 1.4.dp else 0.8.dp).toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // 5. Expanding wave pulses (CONNECTED) OR Inward quantum particles (CONNECTING)
+                if (state == VpnConnectionState.CONNECTED) {
                     for (wave in 0..1) {
                         val p = (rippleProgress + wave * 0.5f) % 1f
-                        val r = orbR + p * (maxR - orbR) * 0.96f
-                        val alpha = (1f - p) * if (state == VpnConnectionState.CONNECTING) 0.42f else 0.25f
+                        val r = orbR + p * (maxR - orbR) * 0.94f
+                        val alpha = (1f - p) * 0.30f
                         drawCircle(
                             color = primaryColor.copy(alpha = alpha),
                             radius = r,
@@ -316,23 +377,36 @@ fun VpnOrbHero(
                             style = Stroke(width = (1.6f * (1f - p * 0.5f)).dp.toPx())
                         )
                     }
+                } else if (state == VpnConnectionState.CONNECTING) {
+                    for (i in 0 until 8) {
+                        val p = (rippleProgress + i * 0.125f) % 1f
+                        val r = maxR * 0.92f - p * (maxR * 0.92f - orbR)
+                        val ang = Math.toRadians((i * 45.0) + orbitAngle * 0.4)
+                        val px = center.x + cos(ang).toFloat() * r
+                        val py = center.y + sin(ang).toFloat() * r
+                        drawCircle(
+                            color = secondaryColor.copy(alpha = (1f - p * 0.3f) * 0.85f),
+                            radius = (2.8f - p * 1.1f).dp.toPx(),
+                            center = Offset(px, py)
+                        )
+                    }
                 }
 
-                // 4. Outer counter-rotating precision dashed ring
+                // 6. Outer counter-rotating dashed orbital ring
                 val outerRingR = orbR + 30.dp.toPx()
                 rotate(degrees = counterOrbitAngle, pivot = center) {
                     drawCircle(
-                        color = Color.White.copy(alpha = if (state == VpnConnectionState.CONNECTED) 0.16f else 0.09f),
+                        color = primaryColor.copy(alpha = if (state == VpnConnectionState.CONNECTED) 0.28f else 0.14f),
                         radius = outerRingR,
                         center = center,
                         style = Stroke(
-                            width = 1.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 14f), 0f)
+                            width = 1.1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 12f), 0f)
                         )
                     )
                 }
 
-                // 5. Inner rotating luminous energy arc + traveling data packet dots
+                // 7. Inner rotating luminous reactor arc + glowing photon head
                 val arcRingR = orbR + 15.dp.toPx()
                 val arcBox = Size(arcRingR * 2f, arcRingR * 2f)
                 val arcTopLeft = Offset(center.x - arcRingR, center.y - arcRingR)
@@ -346,11 +420,11 @@ fun VpnOrbHero(
 
                 rotate(degrees = orbitAngle, pivot = center) {
                     val sweep = when (state) {
-                        VpnConnectionState.CONNECTED -> 290f
-                        VpnConnectionState.CONNECTING -> 120f
+                        VpnConnectionState.CONNECTED -> 300f
+                        VpnConnectionState.CONNECTING -> 130f
                         VpnConnectionState.DISCONNECTING -> 95f
-                        VpnConnectionState.ERROR -> 60f
-                        VpnConnectionState.DISCONNECTED -> 165f
+                        VpnConnectionState.ERROR -> 65f
+                        VpnConnectionState.DISCONNECTED -> 175f
                     }
                     drawArc(
                         brush = Brush.sweepGradient(
@@ -367,16 +441,15 @@ fun VpnOrbHero(
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcBox,
-                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
 
-                    // Bright packet head dot
                     val headRad = Math.toRadians(sweep.toDouble())
                     val hx = center.x + cos(headRad).toFloat() * arcRingR
                     val hy = center.y + sin(headRad).toFloat() * arcRingR
                     drawCircle(
-                        color = primaryColor.copy(alpha = 0.35f),
-                        radius = 7.dp.toPx(),
+                        color = primaryColor.copy(alpha = 0.42f),
+                        radius = 7.5.dp.toPx(),
                         center = Offset(hx, hy)
                     )
                     drawCircle(
@@ -386,22 +459,21 @@ fun VpnOrbHero(
                     )
                 }
 
-                // Secondary subtle arc when connected
                 if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
-                    rotate(degrees = counterOrbitAngle * 1.4f, pivot = center) {
+                    rotate(degrees = counterOrbitAngle * 1.45f, pivot = center) {
                         drawArc(
-                            color = secondaryColor.copy(alpha = 0.6f),
-                            startAngle = 15f,
-                            sweepAngle = 62f,
+                            color = secondaryColor.copy(alpha = 0.68f),
+                            startAngle = 12f,
+                            sweepAngle = 68f,
                             useCenter = false,
                             topLeft = Offset(center.x - outerRingR, center.y - outerRingR),
                             size = Size(outerRingR * 2f, outerRingR * 2f),
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
                         )
-                        val r2 = Math.toRadians(77.0)
+                        val r2 = Math.toRadians(80.0)
                         drawCircle(
-                            color = secondaryColor,
-                            radius = 3.dp.toPx(),
+                            color = Color.White,
+                            radius = 2.4.dp.toPx(),
                             center = Offset(
                                 center.x + cos(r2).toFloat() * outerRingR,
                                 center.y + sin(r2).toFloat() * outerRingR
@@ -411,7 +483,7 @@ fun VpnOrbHero(
                 }
             }
 
-            // 6. Tactile Spatial Liquid Glass Orb Button
+            // 8. Tactile Holographic Reactor Core Button
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -424,26 +496,26 @@ fun VpnOrbHero(
                             colors = listOf(
                                 primaryColor.copy(
                                     alpha = when (state) {
-                                        VpnConnectionState.CONNECTED -> 0.48f
-                                        VpnConnectionState.CONNECTING -> 0.40f
-                                        VpnConnectionState.ERROR -> 0.34f
-                                        else -> 0.24f
+                                        VpnConnectionState.CONNECTED -> 0.50f
+                                        VpnConnectionState.CONNECTING -> 0.42f
+                                        VpnConnectionState.ERROR -> 0.36f
+                                        else -> 0.25f
                                     }
                                 ),
-                                paletteColors.surfaceElevated.copy(alpha = 0.92f),
-                                paletteColors.surface.copy(alpha = 0.98f)
+                                Color(0xFF0A1420),
+                                Color(0xFF03060A)
                             ),
-                            center = Offset(120f, 100f),
-                            radius = 340f
+                            center = Offset(120f, 96f),
+                            radius = 330f
                         )
                     )
                     .border(
-                        width = 1.4.dp,
+                        width = 1.6.dp,
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.42f),
-                                primaryColor.copy(alpha = 0.55f),
-                                secondaryColor.copy(alpha = 0.25f)
+                                Color.White.copy(alpha = 0.48f),
+                                primaryColor.copy(alpha = 0.72f),
+                                secondaryColor.copy(alpha = 0.36f)
                             )
                         ),
                         shape = CircleShape
@@ -463,17 +535,25 @@ fun VpnOrbHero(
                     .testTag("home_vpn_orb_button"),
                 contentAlignment = Alignment.Center
             ) {
-                // Specular top glass highlight crescent
+                // Specular top glass highlight + inner reticle ring
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = primaryColor.copy(alpha = 0.24f),
+                        radius = size.minDimension / 2f - 10.dp.toPx(),
+                        style = Stroke(
+                            width = 0.8.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f), 0f)
+                        )
+                    )
                     drawOval(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.24f),
                                 Color.Transparent
                             )
                         ),
                         topLeft = Offset(size.width * 0.16f, size.height * 0.06f),
-                        size = Size(size.width * 0.68f, size.height * 0.36f)
+                        size = Size(size.width * 0.68f, size.height * 0.34f)
                     )
                 }
 
@@ -503,13 +583,12 @@ fun VpnOrbHero(
                                 else -> "اتصال VPN"
                             },
                             tint = when (st) {
-                                VpnConnectionState.CONNECTED -> Color.White
                                 VpnConnectionState.ERROR -> AppleRed
                                 else -> Color.White
                             },
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(44.dp)
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         Text(
                             text = when (st) {
                                 VpnConnectionState.CONNECTED -> "متصل"
@@ -518,24 +597,38 @@ fun VpnOrbHero(
                                 VpnConnectionState.ERROR -> "تلاش مجدد"
                                 VpnConnectionState.DISCONNECTED -> if (hasServerReady) "اتصال" else "دریافت سرور"
                             },
-                            color = Color.White.copy(alpha = 0.94f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            color = Color.White.copy(alpha = 0.96f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = when (st) {
+                                VpnConnectionState.CONNECTED -> "SECURED"
+                                VpnConnectionState.CONNECTING -> "HANDSHAKE"
+                                VpnConnectionState.DISCONNECTING -> "CLOSING"
+                                VpnConnectionState.ERROR -> "RETRY"
+                                VpnConnectionState.DISCONNECTED -> "INITIATE"
+                            },
+                            color = primaryColor,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 1.sp
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Crisp status headline & timer
         val headline = when (state) {
-            VpnConnectionState.CONNECTED -> "اتصال شما کاملاً رمزگذاری و امن است"
+            VpnConnectionState.CONNECTED -> "تونل شما کاملاً رمزگذاری و محافظت‌شده است"
             VpnConnectionState.CONNECTING -> "در حال برقراری تونل امن sing-box..."
             VpnConnectionState.DISCONNECTING -> "در حال بستن امن تونل..."
             VpnConnectionState.ERROR -> "برقراری اتصال ناموفق بود"
-            VpnConnectionState.DISCONNECTED -> if (hasServerReady) "برای شروع حفاظت لمس کنید" else "ابتدا سرورها را همگام‌سازی کنید"
+            VpnConnectionState.DISCONNECTED -> if (hasServerReady) "برای فعال‌سازی سپر امنیتی لمس کنید" else "ابتدا سرورها را همگام‌سازی کنید"
         }
 
         Text(
@@ -546,12 +639,12 @@ fun VpnOrbHero(
                 VpnConnectionState.CONNECTING -> AppleTeal
                 else -> AppleTextPrimary
             },
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(7.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -562,14 +655,14 @@ fun VpnOrbHero(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(AppleGreen.copy(alpha = 0.16f))
-                        .border(0.6.dp, AppleGreen.copy(alpha = 0.42f), CircleShape)
+                        .border(0.7.dp, AppleGreen.copy(alpha = 0.50f), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = VpnStateHolder.formatDuration(elapsedMs),
                         color = AppleGreen,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -580,15 +673,15 @@ fun VpnOrbHero(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(paletteColors.surfaceElevated.copy(alpha = 0.85f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                        .background(Color(0xFF0A111C))
+                        .border(0.6.dp, primaryColor.copy(alpha = 0.30f), CircleShape)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = engineBadge,
                         color = AppleTextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
                 }

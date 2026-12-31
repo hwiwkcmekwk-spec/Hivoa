@@ -69,7 +69,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Real-time dual-channel oscilloscope chart & 4 KPI tiles fed strictly by sing-box CommandClient telemetry.
+ * Real-time dual-channel Cyber Oscilloscope deck & 4 KPI tiles fed strictly by sing-box CommandClient telemetry.
  * Shows a calm baseline wave when idle/disconnected (never fabricates fake speed numbers).
  */
 @Composable
@@ -92,6 +92,15 @@ fun LiveTrafficWaveChart(
         ),
         label = "waveIdlePhase"
     )
+    val scanX by idleTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "waveScanX"
+    )
 
     val downSamples = telemetry.downlinkHistory
     val upSamples = telemetry.uplinkHistory
@@ -112,47 +121,65 @@ fun LiveTrafficWaveChart(
         else -> AppleRed
     }
 
-    Surface(
+    val frameAccent = if (isConnected) AppleGreen else paletteColors.accent
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF04080D).copy(alpha = 0.94f))
             .gyroMetallicSheen(
-                sheenColor = if (isConnected) AppleGreen else paletteColors.sheenColor,
+                sheenColor = frameAccent,
                 cornerRadius = 24.dp,
-                intensity = 0.14f
+                intensity = 0.16f
             )
             .border(
-                width = 0.7.dp,
-                color = if (isConnected) AppleGreen.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.10f),
+                width = 0.8.dp,
+                color = if (isConnected) AppleGreen.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.10f),
                 shape = RoundedCornerShape(24.dp)
-            ),
-        color = paletteColors.surface.copy(alpha = 0.92f)
+            )
     ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawHudCorners(
+                color = frameAccent.copy(alpha = if (isConnected) 0.72f else 0.34f),
+                cornerLength = 13.dp,
+                strokeWidth = 1.6.dp
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header + Legend
+            // Header + Classified Monospace Tag + Legend
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isConnected) AppleGreen else AppleTextTertiary)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isConnected) {
+                        BreathingStatusDot(color = AppleGreen, size = 7.dp)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(AppleTextTertiary)
+                        )
+                    }
                     Text(
-                        text = if (isConnected) "ترافیک زنده تونل" else "نمودار ترافیک (آماده)",
-                        color = AppleTextPrimary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (isConnected) "TELEMETRY // LIVE" else "TELEMETRY // STANDBY",
+                        color = if (isConnected) AppleGreen else AppleTextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.8.sp
                     )
                 }
                 Row(
@@ -164,38 +191,63 @@ fun LiveTrafficWaveChart(
                 }
             }
 
-            // Smooth cubic-bezier waveform canvas
+            // Smooth dual-channel cubic-bezier oscilloscope canvas with reticle grid
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
+                    .height(86.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(paletteColors.background.copy(alpha = 0.52f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
+                    .background(Color(0xFF020508))
+                    .border(
+                        width = 0.6.dp,
+                        color = if (isConnected) AppleGreen.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(16.dp)
+                    )
             ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(82.dp)
+                        .height(86.dp)
                         .padding(vertical = 8.dp)
                 ) {
                     val w = size.width
                     val h = size.height
 
-                    // Subtle horizontal grid lines
-                    val gridColor = Color.White.copy(alpha = 0.06f)
+                    // Horizontal & vertical tactical oscilloscope reticle grid
+                    val gridColor = frameAccent.copy(alpha = 0.08f)
                     for (line in 0..2) {
                         val y = h * (line / 2f)
                         drawLine(
                             color = gridColor,
                             start = Offset(0f, y),
                             end = Offset(w, y),
-                            strokeWidth = 0.8.dp.toPx()
+                            strokeWidth = 0.7.dp.toPx()
+                        )
+                    }
+                    for (col in 1..5) {
+                        val x = w * (col / 6f)
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, h),
+                            strokeWidth = 0.6.dp.toPx()
+                        )
+                    }
+
+                    // Sweeping vertical CRT beam while connected
+                    if (isConnected) {
+                        val sx = w * scanX
+                        drawLine(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, AppleGreen.copy(alpha = 0.28f), Color.Transparent)
+                            ),
+                            start = Offset(sx, 0f),
+                            end = Offset(sx, h),
+                            strokeWidth = 1.6.dp.toPx()
                         )
                     }
 
                     if (!isConnected || (downSamples.size < 2 && upSamples.size < 2)) {
-                        // Calm zero-data breathing idle line
                         val path = Path()
                         val steps = 40
                         val baseY = h * 0.78f
@@ -207,7 +259,7 @@ fun LiveTrafficWaveChart(
                         }
                         drawPath(
                             path = path,
-                            color = paletteColors.accent.copy(alpha = 0.35f),
+                            color = paletteColors.accent.copy(alpha = 0.42f),
                             style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
                         )
                         return@Canvas
@@ -246,7 +298,7 @@ fun LiveTrafficWaveChart(
                                 path = fillPath,
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        strokeColor.copy(alpha = 0.34f),
+                                        strokeColor.copy(alpha = 0.36f),
                                         strokeColor.copy(alpha = 0.02f)
                                     ),
                                     startY = 0f,
@@ -265,11 +317,10 @@ fun LiveTrafficWaveChart(
                             )
                         )
 
-                        // Glowing head point
                         val last = pts.last()
                         drawCircle(
-                            color = strokeColor.copy(alpha = 0.32f),
-                            radius = 5.5.dp.toPx(),
+                            color = strokeColor.copy(alpha = 0.36f),
+                            radius = 6.dp.toPx(),
                             center = last
                         )
                         drawCircle(
@@ -284,7 +335,7 @@ fun LiveTrafficWaveChart(
                 }
             }
 
-            // 2x2 Glass KPI Tiles
+            // 2x2 Dark Glass Cyber KPI Tiles
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -384,12 +435,11 @@ private fun TrafficKpiTile(
     isLoading: Boolean = false,
     valueColor: Color = AppleTextPrimary
 ) {
-    val paletteColors = HivaTheme.colors
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(paletteColors.surfaceElevated.copy(alpha = 0.78f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .background(Color(0xFF0A111B).copy(alpha = 0.92f))
+            .border(0.7.dp, iconTint.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -424,7 +474,7 @@ private fun TrafficKpiTile(
             text = value,
             color = valueColor,
             fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Black,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
