@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,11 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.IpLocationInfo
 import com.example.ui.theme.AppleGreen
 import com.example.ui.theme.AppleRed
+import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
@@ -60,8 +54,8 @@ import com.example.ui.theme.GeminiGradientStart
 import com.example.ui.theme.HivaTheme
 
 /**
- * Authentic iOS 26 Large-Title Navigation Header for the Configs tab.
- * Calm pure OLED black background, clean frosted IP capsule, restrained action bar.
+ * Cyber-Ops Dark-OLED Command Header for the Servers (`سرورها`) matrix tab.
+ * Features live status beacon, HUD-rimmed IP capsule, tactical action bar, and glowing divider.
  */
 @Composable
 fun AppTopBar(
@@ -81,84 +75,89 @@ fun AppTopBar(
     geminiReadyCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "iosTopPulse")
-    val dotScale by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.22f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "iosStatusDot"
-    )
-
     val paletteColors = HivaTheme.colors
+    val liveAccent = when {
+        isTesting -> AppleTeal
+        aliveCount > 0 -> AppleGreen
+        else -> paletteColors.accent
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(paletteColors.background)
+            .background(Color(0xFF03060A).copy(alpha = 0.96f))
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Row 1: iOS Large Title + Live IP Pill
+        // Row 1: Cyber Title + Live Status Badge + HUD IP Capsule
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "کانفیگ‌ها",
-                    color = AppleTextPrimary,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.6).sp
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (aliveCount > 0 || isTesting) {
-                        BreathingStatusDot(
-                            color = if (isTesting) paletteColors.accent else AppleGreen,
-                            size = 6.dp
-                        )
+                        BreathingStatusDot(color = liveAccent, size = 6.dp)
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(6.5.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(AppleTextTertiary)
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isTesting) {
-                            "در حال اسکن ($testedCount از $totalCount)"
-                        } else {
-                            "$aliveCount سالم از $totalCount سرور"
-                        },
-                        color = AppleTextSecondary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = if (isTesting) "SCAN // ACTIVE" else "CLUSTER // LIVE",
+                        color = liveAccent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.9.sp
                     )
                 }
+
+                Text(
+                    text = "سرورها",
+                    color = AppleTextPrimary,
+                    fontSize = 27.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.4).sp
+                )
+
+                Text(
+                    text = if (isTesting) {
+                        "در حال اسکن ($testedCount از $totalCount)"
+                    } else {
+                        "$aliveCount سالم از $totalCount سرور"
+                    },
+                    color = AppleTextSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Clean iOS frosted IP capsule with Scramble IP decryption
+            // HUD-rimmed frosted IP capsule with Scramble IP decryption
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .background(paletteColors.surface)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), CircleShape)
+                    .background(Color(0xFF09101A))
+                    .border(
+                        width = 0.8.dp,
+                        color = if (!myIpInfo?.ip.isNullOrBlank()) liveAccent.copy(alpha = 0.45f)
+                        else Color.White.copy(alpha = 0.14f),
+                        shape = CircleShape
+                    )
                     .clickable(onClick = onRefreshIp)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("refresh_ip_button")
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -170,23 +169,23 @@ fun AppTopBar(
                     ScrambleText(
                         text = myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "بررسی IP",
                         color = if (!myIpInfo?.ip.isNullOrBlank()) AppleTextPrimary else AppleTextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "بروزرسانی IP",
-                        tint = paletteColors.accent,
+                        tint = liveAccent,
                         modifier = Modifier.size(14.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(11.dp))
 
-        // Row 2: Sleek iOS Control Action Bar
+        // Row 2: Tactical Neon Action Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -234,10 +233,11 @@ fun AppTopBar(
             } else {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = paletteColors.surface,
+                    color = Color(0xFF070F18),
                     modifier = Modifier
                         .weight(1f)
                         .height(40.dp)
+                        .border(0.8.dp, AppleTeal.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -250,14 +250,14 @@ fun AppTopBar(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(15.dp),
                                 strokeWidth = 2.dp,
-                                color = paletteColors.accent
+                                color = AppleTeal
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "$testedCount / $totalCount • ${(progress * 100).toInt()}%",
                                 color = AppleTextPrimary,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
                             )
                         }
@@ -285,14 +285,19 @@ fun AppTopBar(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(paletteColors.surface),
+                        .background(Color(0xFF0A111C))
+                        .border(
+                            0.7.dp,
+                            if (aliveCount > 0) paletteColors.accent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.08f),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = "کپی سالم‌ها",
                         tint = if (aliveCount > 0) paletteColors.accent else AppleTextTertiary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -306,25 +311,41 @@ fun AppTopBar(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(paletteColors.surface),
+                        .background(Color(0xFF0A111C))
+                        .border(
+                            0.7.dp,
+                            if (totalCount > 0) AppleRed.copy(alpha = 0.40f) else Color.White.copy(alpha = 0.08f),
+                            CircleShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteSweep,
                         contentDescription = "حذف ناموفق‌ها",
                         tint = if (totalCount > 0) AppleRed else AppleTextTertiary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(9.dp))
+
+        // Glowing tactical hairline separator
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(0.5.dp)
-                .background(paletteColors.separator.copy(alpha = 0.7f))
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            liveAccent.copy(alpha = 0.50f),
+                            paletteColors.secondaryAccent.copy(alpha = 0.35f),
+                            Color.Transparent
+                        )
+                    )
+                )
         )
     }
 }

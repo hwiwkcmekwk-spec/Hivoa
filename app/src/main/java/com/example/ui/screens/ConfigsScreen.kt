@@ -2,9 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Public
@@ -53,16 +49,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,15 +68,16 @@ import com.example.model.ProxyConfig
 import com.example.ui.ConfigHubViewModel
 import com.example.ui.SortOption
 import com.example.ui.components.AppleSearchBar
+import com.example.ui.components.ClusterHealthHeroCard
+import com.example.ui.components.ClusterProtocolSegment
 import com.example.ui.components.ConfigCard
 import com.example.ui.components.CyberRadarHud
 import com.example.ui.components.ExtractingSkeletonStrip
+import com.example.ui.components.LiveTunnelActiveStrip
 import com.example.ui.components.LuxuryButton
 import com.example.ui.components.LuxuryProtocolChip
-import com.example.ui.components.ScrambleNumberText
-import com.example.ui.components.gyroMetallicSheen
-import com.example.vpn.VpnConnectionState
-import com.example.vpn.VpnTelemetry
+import com.example.ui.components.MatrixGlyphRainBackdrop
+import com.example.ui.components.drawHudCorners
 import com.example.ui.components.liquidSpringScale
 import com.example.ui.components.rememberLuxuryHaptics
 import com.example.ui.theme.AppleGreen
@@ -91,15 +88,17 @@ import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.GeminiPurple
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.VpnConnectionState
+import com.example.vpn.VpnTelemetry
 
 /**
- * iOS 26 / Liquid Glass Configs Screen upgraded with:
- * - Gyroscope metallic sheen on Hero summary card
- * - Cryptographic scramble numeric KPIs (%, best ping, alive count, Gemini)
- * - Liquid Shimmer skeleton strip during repository sync
- * - Physics spring + micro-haptics on every control
- * - Card tap morphs into QR-code Liquid Glass Detail Sheet
- * - Dynamic OLED palette support
+ * Cyber-Ops Dark-OLED Global Proxy Cluster Node Matrix (`سرورها`).
+ * Cohesive with `اتصال`, `استخراج`, `تست`, and `پروفایل`:
+ * - Subtle atmospheric MatrixGlyphRainBackdrop
+ * - Live active VPN telemetry strip when tunnel is up
+ * - ClusterHealthHeroCard with rotating radar sweep & real protocol distribution bar
+ * - HUD-framed tactical filter & quick-action deck
+ * - Fast 60fps Holographic Node Cards with all real actions and testTags preserved
  */
 @Composable
 fun ConfigsScreen(
@@ -136,270 +135,340 @@ fun ConfigsScreen(
             val bestPing = alive.mapNotNull { it.pingMs.takeIf { ms -> ms > 0 } }.minOrNull() ?: -1L
             val gemini = configs.count { it.geminiStatus == GeminiStatus.SUPPORTED }
             val ratio = if (configs.isNotEmpty()) alive.size.toFloat() / configs.size else 0f
+            val segments = ProtocolType.entries.map { proto ->
+                ClusterProtocolSegment(
+                    label = proto.label.uppercase(),
+                    count = configs.count { it.protocol == proto },
+                    color = Color(proto.badgeColorHex)
+                )
+            }
             TelemetrySummary(
                 total = configs.size,
                 alive = alive.size,
                 bestPingMs = bestPing,
                 geminiReady = gemini,
-                healthRatio = ratio
+                healthRatio = ratio,
+                protocolSegments = segments
             )
         }
     }
 
-    LazyColumn(
+    val isTunnelActive = vpnTelemetry.state == VpnConnectionState.CONNECTED ||
+        vpnTelemetry.state == VpnConnectionState.CONNECTING
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp)
+            .background(paletteColors.background)
     ) {
-        // 1. Live Activity Scan Banner
-        item(key = "radar_hud") {
-            AnimatedVisibility(
-                visible = isTestingPing,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                CyberRadarHud(
-                    isTesting = isTestingPing,
-                    progress = testingProgress,
-                    testedCount = testedCount,
-                    totalCount = totalToTest.coerceAtLeast(configs.size),
-                    aliveCount = stats.alive,
-                    label = activeTestLabel,
-                    onCancelTesting = { viewModel.cancelPingTest() }
-                )
+        // Subtle 60fps atmospheric cyber matrix backdrop
+        MatrixGlyphRainBackdrop(
+            accentColor = paletteColors.accent,
+            secondaryColor = AppleTeal,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.38f)
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp)
+        ) {
+            // 0. Live Active Tunnel Banner (real speed & latency when connected)
+            item(key = "live_tunnel_strip") {
+                AnimatedVisibility(
+                    visible = isTunnelActive,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    LiveTunnelActiveStrip(telemetry = vpnTelemetry)
+                }
             }
-        }
 
-        // 2. Hero Summary Card with Gyroscope Metallic Sheen + Scramble KPIs
-        item(key = "hero_deck") {
-            ConfigsHeroTelemetryDeck(
-                summary = stats,
-                isExtracting = isExtracting,
-                onSmartSync = { viewModel.extractAllSourcesSmart() },
-                onOpenExtractor = onNavigateToExtractor
-            )
-        }
-
-        // 2.5 Shimmer Skeleton strip while syncing live repositories
-        item(key = "extract_shimmer") {
-            AnimatedVisibility(
-                visible = isExtracting,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                ExtractingSkeletonStrip()
-            }
-        }
-
-        // 3. Borderless UISearchBar
-        item(key = "search_bar") {
-            AppleSearchBar(
-                value = searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = "جستجوی سرور، کشور، IP یا پروتکل...",
-                modifier = Modifier.testTag("search_field")
-            )
-        }
-
-        // 4. Capsule Protocol Filter Strip
-        item(key = "protocol_strip") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                protocols.forEach { proto ->
-                    val isSelected = selectedProtocol == proto
-                    val count = if (proto == null) configs.size else configs.count { it.protocol == proto }
-                    val label = if (proto == null) "همه ($count)" else "${proto.label} ($count)"
-                    val accent = if (proto == null) paletteColors.accent else Color(proto.badgeColorHex)
-                    LuxuryProtocolChip(
-                        protocol = label,
-                        isSelected = isSelected,
-                        accentColor = accent,
-                        onClick = { viewModel.setProtocol(proto) },
-                        modifier = Modifier.testTag("protocol_filter_${proto?.name ?: "ALL"}")
+            // 1. Live Activity Scan Banner
+            item(key = "radar_hud") {
+                AnimatedVisibility(
+                    visible = isTestingPing,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    CyberRadarHud(
+                        isTesting = isTestingPing,
+                        progress = testingProgress,
+                        testedCount = testedCount,
+                        totalCount = totalToTest.coerceAtLeast(configs.size),
+                        aliveCount = stats.alive,
+                        label = activeTestLabel,
+                        onCancelTesting = { viewModel.cancelPingTest() }
                     )
                 }
             }
-        }
 
-        // 5. Two-Row Filter & Quick Action Surface
-        item(key = "filter_deck") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(0.5.dp, paletteColors.separator, RoundedCornerShape(20.dp)),
-                color = paletteColors.surface
-            ) {
-                Column(
+            // 2. Centerpiece Cluster Health Matrix Hero Card
+            item(key = "hero_deck") {
+                ClusterHealthHeroCard(
+                    total = stats.total,
+                    alive = stats.alive,
+                    bestPingMs = stats.bestPingMs,
+                    geminiReady = stats.geminiReady,
+                    healthRatio = stats.healthRatio,
+                    protocolSegments = stats.protocolSegments,
+                    isExtracting = isExtracting,
+                    isTesting = isTestingPing,
+                    onSmartSync = { viewModel.extractAllSourcesSmart() },
+                    onOpenExtractor = onNavigateToExtractor
+                )
+            }
+
+            // 2.5 Shimmer Skeleton strip while syncing live repositories
+            item(key = "extract_shimmer") {
+                AnimatedVisibility(
+                    visible = isExtracting,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    ExtractingSkeletonStrip()
+                }
+            }
+
+            // 3. Tactical Search Bar
+            item(key = "search_bar") {
+                AppleSearchBar(
+                    value = searchQuery,
+                    onValueChange = { viewModel.setSearchQuery(it) },
+                    placeholder = "جستجوی سرور، کشور، IP یا پروتکل...",
+                    modifier = Modifier.testTag("search_field")
+                )
+            }
+
+            // 4. Capsule Protocol Filter Strip
+            item(key = "protocol_strip") {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterTogglePill(
-                            label = "فقط سالم‌ها (${stats.alive})",
-                            isActive = filterAliveOnly,
-                            activeColor = AppleGreen,
-                            icon = Icons.Rounded.Bolt,
-                            onClick = {
-                                haptics.tick()
-                                viewModel.toggleFilterAliveOnly()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("alive_only_switch")
-                        )
-                        FilterTogglePill(
-                            label = "فقط Gemini (${stats.geminiReady})",
-                            isActive = filterGeminiOnly,
-                            activeColor = GeminiPurple,
-                            icon = Icons.Rounded.AutoAwesome,
-                            onClick = {
-                                haptics.tick()
-                                viewModel.toggleFilterGeminiOnly()
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("gemini_only_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        QuickActionPill(
-                            label = "مرتب‌سازی: ${sortOption.title}",
-                            icon = Icons.Rounded.Tune,
-                            accent = AppleTeal,
-                            onClick = {
-                                haptics.tick()
-                                val next = when (sortOption) {
-                                    SortOption.LOWEST_PING -> SortOption.NEWEST
-                                    SortOption.NEWEST -> SortOption.PROTOCOL
-                                    SortOption.PROTOCOL -> SortOption.COUNTRY
-                                    SortOption.COUNTRY -> SortOption.LOWEST_PING
-                                }
-                                viewModel.setSortOption(next)
-                            },
-                            modifier = Modifier.testTag("sort_button")
-                        )
-                        QuickActionPill(
-                            label = if (isDetectingCountry) "در حال استعلام..." else "استعلام IP واقعی",
-                            icon = Icons.Rounded.Public,
-                            accent = AppleGreen,
-                            isLoading = isDetectingCountry,
-                            onClick = {
-                                haptics.tap()
-                                viewModel.detectAllCountries()
-                            },
-                            modifier = Modifier.testTag("detect_countries_button")
-                        )
-                        QuickActionPill(
-                            label = "حذف تکراری",
-                            icon = Icons.Rounded.LayersClear,
-                            accent = paletteColors.accent,
-                            onClick = {
-                                haptics.tap()
-                                viewModel.deduplicateNow()
-                            },
-                            modifier = Modifier.testTag("deduplicate_button")
-                        )
-                        QuickActionPill(
-                            label = "نام‌گذاری Hiva",
-                            icon = Icons.Rounded.Tag,
-                            accent = AppleOrange,
-                            onClick = {
-                                haptics.tap()
-                                viewModel.renameAllConfigsToAppName()
-                            },
-                            modifier = Modifier.testTag("rename_app_name_button")
-                        )
-                        QuickActionPill(
-                            label = "کپی Gemini",
-                            icon = Icons.Rounded.AutoAwesome,
-                            accent = GeminiPurple,
-                            onClick = {
-                                haptics.confirm()
-                                viewModel.copyAllGeminiReady(context)
-                            },
-                            modifier = Modifier.testTag("copy_gemini_configs_button")
+                    protocols.forEach { proto ->
+                        val isSelected = selectedProtocol == proto
+                        val count = if (proto == null) configs.size else configs.count { it.protocol == proto }
+                        val label = if (proto == null) "همه ($count)" else "${proto.label} ($count)"
+                        val accent = if (proto == null) paletteColors.accent else Color(proto.badgeColorHex)
+                        LuxuryProtocolChip(
+                            protocol = label,
+                            isSelected = isSelected,
+                            accentColor = accent,
+                            onClick = { viewModel.setProtocol(proto) },
+                            modifier = Modifier.testTag("protocol_filter_${proto?.name ?: "ALL"}")
                         )
                     }
                 }
             }
-        }
 
-        // 6. Clean iOS Section Header
-        item(key = "list_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "لیست سرورها (${filteredConfigs.size})",
-                    color = AppleTextSecondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = if (filteredConfigs.size != configs.size) "فیلتر فعال" else sortOption.title,
-                    color = if (filteredConfigs.size != configs.size) paletteColors.accent else AppleTextTertiary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-        }
-
-        // 7. Server Cards or Minimal Empty State
-        if (filteredConfigs.isEmpty()) {
-            item(key = "empty_state") {
-                EmptyConfigsState(
-                    hasAnyConfigs = configs.isNotEmpty(),
-                    isExtracting = isExtracting,
-                    onSmartSync = { viewModel.extractAllSourcesSmart() },
-                    onClearFilters = {
-                        viewModel.setSearchQuery("")
-                        viewModel.setProtocol(null)
-                        if (filterAliveOnly) viewModel.toggleFilterAliveOnly()
-                        if (filterGeminiOnly) viewModel.toggleFilterGeminiOnly()
+            // 5. HUD-Framed Filter & Quick Action Deck
+            item(key = "filter_deck") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF060B12).copy(alpha = 0.92f))
+                        .border(0.7.dp, paletteColors.accent.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawHudCorners(
+                            color = paletteColors.accent.copy(alpha = 0.45f),
+                            cornerLength = 10.dp,
+                            strokeWidth = 1.4.dp
+                        )
                     }
-                )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterTogglePill(
+                                label = "فقط سالم‌ها (${stats.alive})",
+                                isActive = filterAliveOnly,
+                                activeColor = AppleGreen,
+                                icon = Icons.Rounded.Bolt,
+                                onClick = {
+                                    haptics.tick()
+                                    viewModel.toggleFilterAliveOnly()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("alive_only_switch")
+                            )
+                            FilterTogglePill(
+                                label = "فقط Gemini (${stats.geminiReady})",
+                                isActive = filterGeminiOnly,
+                                activeColor = GeminiPurple,
+                                icon = Icons.Rounded.AutoAwesome,
+                                onClick = {
+                                    haptics.tick()
+                                    viewModel.toggleFilterGeminiOnly()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("gemini_only_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            QuickActionPill(
+                                label = "مرتب‌سازی: ${sortOption.title}",
+                                icon = Icons.Rounded.Tune,
+                                accent = AppleTeal,
+                                onClick = {
+                                    haptics.tick()
+                                    val next = when (sortOption) {
+                                        SortOption.LOWEST_PING -> SortOption.NEWEST
+                                        SortOption.NEWEST -> SortOption.PROTOCOL
+                                        SortOption.PROTOCOL -> SortOption.COUNTRY
+                                        SortOption.COUNTRY -> SortOption.LOWEST_PING
+                                    }
+                                    viewModel.setSortOption(next)
+                                },
+                                modifier = Modifier.testTag("sort_button")
+                            )
+                            QuickActionPill(
+                                label = if (isDetectingCountry) "در حال استعلام..." else "استعلام IP واقعی",
+                                icon = Icons.Rounded.Public,
+                                accent = AppleGreen,
+                                isLoading = isDetectingCountry,
+                                onClick = {
+                                    haptics.tap()
+                                    viewModel.detectAllCountries()
+                                },
+                                modifier = Modifier.testTag("detect_countries_button")
+                            )
+                            QuickActionPill(
+                                label = "حذف تکراری",
+                                icon = Icons.Rounded.LayersClear,
+                                accent = paletteColors.accent,
+                                onClick = {
+                                    haptics.tap()
+                                    viewModel.deduplicateNow()
+                                },
+                                modifier = Modifier.testTag("deduplicate_button")
+                            )
+                            QuickActionPill(
+                                label = "نام‌گذاری Hiva",
+                                icon = Icons.Rounded.Tag,
+                                accent = AppleOrange,
+                                onClick = {
+                                    haptics.tap()
+                                    viewModel.renameAllConfigsToAppName()
+                                },
+                                modifier = Modifier.testTag("rename_app_name_button")
+                            )
+                            QuickActionPill(
+                                label = "کپی Gemini",
+                                icon = Icons.Rounded.AutoAwesome,
+                                accent = GeminiPurple,
+                                onClick = {
+                                    haptics.confirm()
+                                    viewModel.copyAllGeminiReady(context)
+                                },
+                                modifier = Modifier.testTag("copy_gemini_configs_button")
+                            )
+                        }
+                    }
+                }
             }
-        } else {
-            items(
-                items = filteredConfigs,
-                key = { it.id }
-            ) { config ->
-                val isNodeConnected = vpnTelemetry.state == VpnConnectionState.CONNECTED && vpnTelemetry.activeConfigId == config.id
-                val isNodeConnecting = vpnTelemetry.state == VpnConnectionState.CONNECTING && vpnTelemetry.activeConfigId == config.id
-                ConfigCard(
-                    config = config,
-                    onDelete = { viewModel.removeConfig(it) },
-                    onTestSingle = { viewModel.testSingleConfig(it, realDelay = true) },
-                    onTestGemini = { viewModel.testSingleConfigGemini(it) },
-                    onOpenDetail = onOpenDetail,
-                    isTesting = isTestingPing,
-                    isVpnConnected = isNodeConnected,
-                    isVpnConnecting = isNodeConnecting,
-                    onToggleConnect = onToggleVpnConfig
-                )
+
+            // 6. Tactical Monospace Section Header
+            item(key = "list_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (filteredConfigs.isNotEmpty()) AppleTeal else AppleTextTertiary)
+                        )
+                        Text(
+                            text = "NODE MATRIX",
+                            color = AppleTeal,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 0.9.sp
+                        )
+                        Text(
+                            text = "• لیست سرورها (${filteredConfigs.size})",
+                            color = AppleTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = if (filteredConfigs.size != configs.size) "فیلتر فعال" else sortOption.title,
+                        color = if (filteredConfigs.size != configs.size) paletteColors.accent else AppleTextTertiary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            // 7. Holographic Node Cards or HUD Empty State
+            if (filteredConfigs.isEmpty()) {
+                item(key = "empty_state") {
+                    EmptyConfigsState(
+                        hasAnyConfigs = configs.isNotEmpty(),
+                        isExtracting = isExtracting,
+                        onSmartSync = { viewModel.extractAllSourcesSmart() },
+                        onClearFilters = {
+                            viewModel.setSearchQuery("")
+                            viewModel.setProtocol(null)
+                            if (filterAliveOnly) viewModel.toggleFilterAliveOnly()
+                            if (filterGeminiOnly) viewModel.toggleFilterGeminiOnly()
+                        }
+                    )
+                }
+            } else {
+                items(
+                    items = filteredConfigs,
+                    key = { it.id }
+                ) { config ->
+                    val isNodeConnected = vpnTelemetry.state == VpnConnectionState.CONNECTED && vpnTelemetry.activeConfigId == config.id
+                    val isNodeConnecting = vpnTelemetry.state == VpnConnectionState.CONNECTING && vpnTelemetry.activeConfigId == config.id
+                    ConfigCard(
+                        config = config,
+                        onDelete = { viewModel.removeConfig(it) },
+                        onTestSingle = { viewModel.testSingleConfig(it, realDelay = true) },
+                        onTestGemini = { viewModel.testSingleConfigGemini(it) },
+                        onOpenDetail = onOpenDetail,
+                        isTesting = isTestingPing,
+                        isVpnConnected = isNodeConnected,
+                        isVpnConnecting = isNodeConnecting,
+                        onToggleConnect = onToggleVpnConfig
+                    )
+                }
             }
         }
     }
@@ -410,215 +479,9 @@ private data class TelemetrySummary(
     val alive: Int,
     val bestPingMs: Long,
     val geminiReady: Int,
-    val healthRatio: Float
+    val healthRatio: Float,
+    val protocolSegments: List<ClusterProtocolSegment>
 )
-
-@Composable
-private fun ConfigsHeroTelemetryDeck(
-    summary: TelemetrySummary,
-    isExtracting: Boolean,
-    onSmartSync: () -> Unit,
-    onOpenExtractor: () -> Unit
-) {
-    val paletteColors = HivaTheme.colors
-    val haptics = rememberLuxuryHaptics()
-    val animatedRatio by animateFloatAsState(
-        targetValue = summary.healthRatio.coerceIn(0f, 1f),
-        animationSpec = tween(650, easing = FastOutSlowInEasing),
-        label = "healthArcRatio"
-    )
-    val ringColor = when {
-        summary.alive == 0 -> AppleTextTertiary
-        summary.healthRatio >= 0.4f -> AppleGreen
-        else -> paletteColors.accent
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .gyroMetallicSheen(
-                sheenColor = paletteColors.sheenColor,
-                cornerRadius = 22.dp,
-                intensity = 0.16f
-            ),
-        color = paletteColors.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                // Restrained Apple Watch–style Ring
-                Box(
-                    modifier = Modifier.size(68.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.size(64.dp)) {
-                        val stroke = 5.5.dp.toPx()
-                        val inset = stroke / 2f
-                        val arcSize = Size(size.width - stroke, size.height - stroke)
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.08f),
-                            startAngle = 0f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round)
-                        )
-                        val sweep = if (summary.total == 0) 0f
-                        else (animatedRatio * 360f).coerceAtLeast(if (summary.alive > 0) 14f else 0f)
-                        if (sweep > 0f) {
-                            drawArc(
-                                color = ringColor,
-                                startAngle = -90f,
-                                sweepAngle = sweep,
-                                useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = arcSize,
-                                style = Stroke(width = stroke, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ScrambleNumberText(
-                            text = "${(animatedRatio * 100).toInt()}%",
-                            color = AppleTextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "سلامت",
-                            color = AppleTextSecondary,
-                            fontSize = 9.5.sp
-                        )
-                    }
-                }
-
-                // Clean KPI Trio with Cryptographic Number Lock-in
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    HeroMetricTile(
-                        label = "بهترین پینگ",
-                        value = if (summary.bestPingMs > 0) "${summary.bestPingMs}ms" else "--",
-                        accent = if (summary.bestPingMs in 1..250) AppleGreen else AppleTextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HeroMetricTile(
-                        label = "سرور سالم",
-                        value = "${summary.alive}/${summary.total}",
-                        accent = AppleTextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HeroMetricTile(
-                        label = "Gemini",
-                        value = "${summary.geminiReady}",
-                        accent = if (summary.geminiReady > 0) GeminiPurple else AppleTextSecondary,
-                        modifier = Modifier.weight(0.82f)
-                    )
-                }
-            }
-
-            // Calm iOS CTA Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LuxuryButton(
-                    text = if (isExtracting) "در حال همگام‌سازی..." else "دریافت هوشمند از ۸ منبع",
-                    onClick = onSmartSync,
-                    icon = Icons.Rounded.CloudSync,
-                    isLoading = isExtracting,
-                    enabled = !isExtracting,
-                    containerColor = paletteColors.accent,
-                    contentColor = paletteColors.onAccent,
-                    height = 46.dp,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("hero_smart_sync_button")
-                )
-
-                val repoInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    onClick = {
-                        haptics.tap()
-                        onOpenExtractor()
-                    },
-                    shape = CircleShape,
-                    color = paletteColors.surfaceElevated,
-                    interactionSource = repoInteraction,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .liquidSpringScale(repoInteraction, pressedScale = 0.94f)
-                        .height(46.dp)
-                        .border(0.5.dp, paletteColors.separator, CircleShape)
-                        .testTag("hero_open_extractor_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudDownload,
-                            contentDescription = "مخازن",
-                            tint = AppleTextPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "مخازن",
-                            color = AppleTextPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroMetricTile(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    val paletteColors = HivaTheme.colors
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(paletteColors.surfaceElevated)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        ScrambleNumberText(
-            text = value,
-            color = accent,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            color = AppleTextSecondary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
 
 @Composable
 private fun FilterTogglePill(
@@ -629,14 +492,13 @@ private fun FilterTogglePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val paletteColors = HivaTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
-        targetValue = if (isActive) activeColor.copy(alpha = 0.16f) else paletteColors.surfaceElevated,
+        targetValue = if (isActive) activeColor.copy(alpha = 0.18f) else Color(0xFF0D1420),
         label = "toggleBg"
     )
     val border by animateColorAsState(
-        targetValue = if (isActive) activeColor.copy(alpha = 0.45f) else Color.Transparent,
+        targetValue = if (isActive) activeColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
         label = "toggleBorder"
     )
     val tint by animateColorAsState(
@@ -650,7 +512,7 @@ private fun FilterTogglePill(
             .liquidSpringScale(interactionSource, pressedScale = 0.95f)
             .clip(CircleShape)
             .background(bg)
-            .border(0.5.dp, border, CircleShape)
+            .border(0.7.dp, border, CircleShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -670,8 +532,8 @@ private fun FilterTogglePill(
         Text(
             text = label,
             color = if (isActive) AppleTextPrimary else AppleTextSecondary,
-            fontSize = 12.sp,
-            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 11.5.sp,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -687,18 +549,18 @@ private fun QuickActionPill(
     isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val paletteColors = HivaTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         enabled = !isLoading,
         shape = CircleShape,
-        color = paletteColors.surfaceElevated,
+        color = Color(0xFF0C131E),
         interactionSource = interactionSource,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .liquidSpringScale(interactionSource, pressedScale = 0.94f, enabled = !isLoading)
-            .height(40.dp)
+            .height(38.dp)
+            .border(0.6.dp, accent.copy(alpha = 0.28f), CircleShape)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),
@@ -715,14 +577,14 @@ private fun QuickActionPill(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 color = AppleTextPrimary,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
             )
@@ -738,45 +600,73 @@ private fun EmptyConfigsState(
     onClearFilters: () -> Unit
 ) {
     val paletteColors = HivaTheme.colors
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .border(0.5.dp, paletteColors.separator, RoundedCornerShape(22.dp)),
-        color = paletteColors.surface
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF050A11).copy(alpha = 0.94f))
+            .border(0.8.dp, paletteColors.accent.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
     ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawHudCorners(
+                color = paletteColors.accent.copy(alpha = 0.65f),
+                cornerLength = 15.dp,
+                strokeWidth = 1.8.dp
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 36.dp),
+                .padding(horizontal = 24.dp, vertical = 34.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(66.dp)
                     .clip(CircleShape)
-                    .background(paletteColors.accentSoft),
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                paletteColors.accent.copy(alpha = 0.28f),
+                                paletteColors.accent.copy(alpha = 0.05f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .border(0.8.dp, paletteColors.accent.copy(alpha = 0.45f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (hasAnyConfigs) Icons.Rounded.Tune else Icons.Rounded.CloudSync,
                     contentDescription = null,
                     tint = paletteColors.accent,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(28.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = if (hasAnyConfigs) "NO MATCHING NODES" else "MATRIX EMPTY // STANDBY",
+                color = paletteColors.accent,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (hasAnyConfigs) "سروری با فیلتر فعلی پیدا نشد" else "هنوز کانفیگی در لیست ندارید",
                 color = AppleTextPrimary,
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (hasAnyConfigs) "فیلترها را پاک کنید تا همه سرورها نمایش داده شوند" else "با یک لمس از ۸ منبع بروز گیتهاب با آینه‌های ضدتحریم کانفیگ تازه بگیرید",
                 color = AppleTextSecondary,
-                fontSize = 12.5.sp
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(18.dp))
             if (hasAnyConfigs) {
