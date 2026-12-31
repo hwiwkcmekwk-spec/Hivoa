@@ -11,4 +11,8 @@
     <string name="qs_tile_disconnecting">در حال قطع...</string>
     <string name="qs_tile_disconnected">قطع شده</string>
     <string name="qs_tile_error">خطای اتصال</string>
+    <string name="widget_title">Hiva VPN</string>
+    <string name="widget_description">کنترل سریع اتصال تونل امن و نمایش سرعت لحظه‌ای</string>
+    <string name="widget_action_connect">اتصال</string>
+    <string name="widget_action_stop">قطع</string>
 </resources>

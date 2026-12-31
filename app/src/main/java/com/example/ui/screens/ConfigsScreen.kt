@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.LayersClear
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -106,6 +107,9 @@ fun ConfigsScreen(
     onNavigateToExtractor: () -> Unit = {},
     onOpenDetail: ((ProxyConfig) -> Unit)? = null,
     vpnTelemetry: VpnTelemetry = VpnTelemetry(),
+    pinnedIds: Set<String> = emptySet(),
+    onTogglePin: ((String) -> Unit)? = null,
+    onOpenPowerTools: (() -> Unit)? = null,
     onToggleVpnConfig: ((ProxyConfig) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -123,11 +127,23 @@ fun ConfigsScreen(
     val selectedProtocol by viewModel.selectedProtocol.collectAsState()
     val filterAliveOnly by viewModel.filterAliveOnly.collectAsState()
     val filterGeminiOnly by viewModel.filterGeminiOnly.collectAsState()
+    val filterPinnedOnly by viewModel.filterPinnedOnly.collectAsState()
+    val selectedCountry by viewModel.selectedCountry.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
     val context = LocalContext.current
 
     val protocols = remember { listOf(null) + ProtocolType.entries }
+    val countryChips = remember(configs) {
+        configs
+            .filter { it.countryCode.isNotBlank() }
+            .groupBy { it.countryCode.uppercase() }
+            .map { (code, list) ->
+                Triple(code, list.first().flagEmoji.ifBlank { "🌐" }, list.size)
+            }
+            .sortedByDescending { it.third }
+            .take(10)
+    }
 
     val stats by remember(configs) {
         derivedStateOf {
@@ -268,6 +284,29 @@ fun ConfigsScreen(
                 }
             }
 
+            // 4.5 Country Quick Filter Strip (real verified countries)
+            if (countryChips.isNotEmpty()) {
+                item(key = "country_strip") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        countryChips.forEach { (code, flag, count) ->
+                            val isSelected = selectedCountry.equals(code, ignoreCase = true)
+                            LuxuryProtocolChip(
+                                protocol = "$flag $code ($count)",
+                                isSelected = isSelected,
+                                accentColor = AppleTeal,
+                                onClick = { viewModel.setSelectedCountry(code) },
+                                modifier = Modifier.testTag("country_filter_$code")
+                            )
+                        }
+                    }
+                }
+            }
+
             // 5. HUD-Framed Filter & Quick Action Deck
             item(key = "filter_deck") {
                 Box(
@@ -321,6 +360,19 @@ fun ConfigsScreen(
                                     .weight(1f)
                                     .testTag("gemini_only_switch")
                             )
+                            FilterTogglePill(
+                                label = "محبوب‌ها (${pinnedIds.size})",
+                                isActive = filterPinnedOnly,
+                                activeColor = AppleOrange,
+                                icon = Icons.Rounded.Star,
+                                onClick = {
+                                    haptics.tick()
+                                    viewModel.toggleFilterPinnedOnly()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pinned_only_switch")
+                            )
                         }
 
                         Row(
@@ -330,6 +382,18 @@ fun ConfigsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (onOpenPowerTools != null) {
+                                QuickActionPill(
+                                    label = "ابزارهای پیشرفته",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    accent = AppleTeal,
+                                    onClick = {
+                                        haptics.tap()
+                                        onOpenPowerTools()
+                                    },
+                                    modifier = Modifier.testTag("configs_power_tools_button")
+                                )
+                            }
                             QuickActionPill(
                                 label = "مرتب‌سازی: ${sortOption.title}",
                                 icon = Icons.Rounded.Tune,
@@ -445,8 +509,10 @@ fun ConfigsScreen(
                         onClearFilters = {
                             viewModel.setSearchQuery("")
                             viewModel.setProtocol(null)
+                            viewModel.setSelectedCountry(null)
                             if (filterAliveOnly) viewModel.toggleFilterAliveOnly()
                             if (filterGeminiOnly) viewModel.toggleFilterGeminiOnly()
+                            if (filterPinnedOnly) viewModel.toggleFilterPinnedOnly()
                         }
                     )
                 }
@@ -466,6 +532,8 @@ fun ConfigsScreen(
                         isTesting = isTestingPing,
                         isVpnConnected = isNodeConnected,
                         isVpnConnecting = isNodeConnecting,
+                        isPinned = config.id in pinnedIds,
+                        onTogglePin = onTogglePin,
                         onToggleConnect = onToggleVpnConfig
                     )
                 }

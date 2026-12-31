@@ -24,6 +24,46 @@ object SingBoxConfigBuilder {
     const val OUTBOUND_PROXY_TAG = "proxy"
     const val OUTBOUND_AUTO_TAG = "auto-best"
     const val OUTBOUND_DIRECT_TAG = "direct"
+    const val OUTBOUND_RELAY_TAG = "relay"
+
+    private val ADBLOCK_DOMAIN_SUFFIXES = listOf(
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "adservice.google.com",
+        "pagead2.googlesyndication.com",
+        "ads.youtube.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "advertising.com",
+        "taboola.com",
+        "outbrain.com",
+        "criteo.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "popads.net",
+        "propellerads.com",
+        "exoclick.com",
+        "unityads.unity3d.com",
+        "applovin.com",
+        "vungle.com",
+        "ironsrc.com",
+        "chartboost.com",
+        "inmobi.com",
+        "mopub.com",
+        "adcolony.com",
+        "adjust.com",
+        "appsflyer.com",
+        "branch.io",
+        "mixpanel.com",
+        "amplitude.com",
+        "segment.io",
+        "hotjar.com",
+        "yektanet.com",
+        "tapsell.ir",
+        "mediaad.org",
+        "sabavision.com"
+    )
 
     /**
      * Backward-compatible single-node builder (uses safe defaults or passed [settings]).
@@ -31,12 +71,28 @@ object SingBoxConfigBuilder {
     fun buildConfigJson(
         config: ProxyConfig,
         includeTun: Boolean = true,
-        settings: VpnSettings = VpnSettings()
+        settings: VpnSettings = VpnSettings(),
+        chainRelayConfig: ProxyConfig? = null
     ): String {
+        val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null && chainRelayConfig.id != config.id) {
+            runCatching {
+                buildOutbound(
+                    config = chainRelayConfig,
+                    tag = OUTBOUND_RELAY_TAG,
+                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false)
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
         val outbound = buildOutbound(config, OUTBOUND_PROXY_TAG, settings)
+        if (relayOutbound != null) {
+            outbound.put("detour", OUTBOUND_RELAY_TAG)
+        }
         return assembleConfigJson(
             proxyOutbounds = listOf(outbound),
             autoTags = emptyList(),
+            relayOutbound = relayOutbound,
             includeTun = includeTun,
             settings = settings
         )
@@ -49,13 +105,27 @@ object SingBoxConfigBuilder {
     fun buildAutoGroupConfigJson(
         candidates: List<ProxyConfig>,
         includeTun: Boolean = true,
-        settings: VpnSettings = VpnSettings()
+        settings: VpnSettings = VpnSettings(),
+        chainRelayConfig: ProxyConfig? = null
     ): Pair<String, Int> {
+        val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null) {
+            runCatching {
+                buildOutbound(
+                    config = chainRelayConfig,
+                    tag = OUTBOUND_RELAY_TAG,
+                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false)
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+
         val built = mutableListOf<JSONObject>()
         val tags = mutableListOf<String>()
 
         for (cfg in candidates) {
             if (built.size >= 12) break
+            if (relayOutbound != null && cfg.id == chainRelayConfig?.id) continue
             val tag = "node_${built.size + 1}"
             val out = try {
                 buildOutbound(cfg, tag, settings)
@@ -63,6 +133,9 @@ object SingBoxConfigBuilder {
                 null
             }
             if (out != null) {
+                if (relayOutbound != null) {
+                    out.put("detour", OUTBOUND_RELAY_TAG)
+                }
                 built.add(out)
                 tags.add(tag)
             }
@@ -77,6 +150,7 @@ object SingBoxConfigBuilder {
             val json = assembleConfigJson(
                 proxyOutbounds = built,
                 autoTags = emptyList(),
+                relayOutbound = relayOutbound,
                 includeTun = includeTun,
                 settings = settings
             )
@@ -86,6 +160,7 @@ object SingBoxConfigBuilder {
         val json = assembleConfigJson(
             proxyOutbounds = built,
             autoTags = tags,
+            relayOutbound = relayOutbound,
             includeTun = includeTun,
             settings = settings
         )
@@ -93,7 +168,7 @@ object SingBoxConfigBuilder {
     }
 
     /**
-     * Safe fallback config (gVisor + DoH + no optional mux/fragment/fakeip) guaranteed to run everywhere.
+     * Safe fallback config (gVisor + DoH + no optional mux/fragment/fakeip/ech/adblock/lan/chain) guaranteed to run everywhere.
      */
     fun safeFallbackSettings(base: VpnSettings): VpnSettings {
         return base.copy(
@@ -102,13 +177,19 @@ object SingBoxConfigBuilder {
             mtu = 1400,
             tcpFastOpen = false,
             enableMultiplex = false,
-            enableTlsFragment = false
+            enableTlsFragment = false,
+            enableEch = false,
+            enableAdBlock = false,
+            enableLanShare = false,
+            multiHopEnabled = false,
+            customDnsUrl = "https://1.1.1.1/dns-query"
         )
     }
 
     private fun assembleConfigJson(
         proxyOutbounds: List<JSONObject>,
         autoTags: List<String>,
+        relayOutbound: JSONObject?,
         includeTun: Boolean,
         settings: VpnSettings
     ): String {
@@ -121,16 +202,9 @@ object SingBoxConfigBuilder {
                 .put("timestamp", true)
         )
 
-        // DNS Configuration: FakeIP (zero-wait!) OR DoH (Cloudflare 1.1.1.1)
+        // DNS Configuration: Custom DoH/DoT/DoQ OR FakeIP (zero-wait!)
         val dnsServers = JSONArray()
-            .put(
-                JSONObject()
-                    .put("tag", "remote_dns")
-                    .put("type", "https")
-                    .put("server", "1.1.1.1")
-                    .put("server_port", 443)
-                    .put("detour", OUTBOUND_PROXY_TAG)
-            )
+            .put(buildCustomRemoteDnsServer(settings.customDnsUrl))
             .put(
                 JSONObject()
                     .put("tag", "local_dns")
@@ -173,6 +247,7 @@ object SingBoxConfigBuilder {
                 .put("independent_cache", true)
         )
 
+        val inbounds = JSONArray()
         if (includeTun) {
             val addresses = JSONArray().put("172.19.0.1/30")
             if (settings.enableIpv6) {
@@ -187,10 +262,18 @@ object SingBoxConfigBuilder {
                 .put("strict_route", false)
                 .put("stack", settings.stackMode.id)
                 .put("endpoint_independent_nat", true)
-            root.put("inbounds", JSONArray().put(tunInbound))
-        } else {
-            root.put("inbounds", JSONArray())
+            inbounds.put(tunInbound)
+
+            if (settings.enableLanShare) {
+                val lanInbound = JSONObject()
+                    .put("type", "mixed")
+                    .put("tag", "lan-in")
+                    .put("listen", "0.0.0.0")
+                    .put("listen_port", settings.effectiveLanPort)
+                inbounds.put(lanInbound)
+            }
         }
+        root.put("inbounds", inbounds)
 
         val outbounds = JSONArray()
         if (autoTags.size > 1) {
@@ -219,6 +302,9 @@ object SingBoxConfigBuilder {
             )
         }
         proxyOutbounds.forEach { outbounds.put(it) }
+        if (relayOutbound != null) {
+            outbounds.put(relayOutbound)
+        }
         outbounds.put(
             JSONObject()
                 .put("type", "direct")
@@ -238,6 +324,16 @@ object SingBoxConfigBuilder {
                     .put("ip_is_private", true)
                     .put("outbound", OUTBOUND_DIRECT_TAG)
             )
+
+        if (settings.enableAdBlock) {
+            val adArray = JSONArray()
+            ADBLOCK_DOMAIN_SUFFIXES.forEach { adArray.put(it) }
+            routeRules.put(
+                JSONObject()
+                    .put("domain_suffix", adArray)
+                    .put("action", "reject")
+            )
+        }
 
         if (settings.routingMode == RoutingMode.SMART_BYPASS) {
             routeRules.put(
@@ -287,6 +383,7 @@ object SingBoxConfigBuilder {
             ProtocolType.SHADOWSOCKS -> buildShadowsocksOutbound(config, tag, settings)
             ProtocolType.HYSTERIA2 -> buildHysteria2Outbound(config, tag)
             ProtocolType.TUIC -> buildTuicOutbound(config, tag)
+            ProtocolType.ANYTLS -> buildAnyTlsOutbound(config, tag, settings)
             ProtocolType.OTHER -> throw IllegalArgumentException("این پروتکل پشتیبانی نمی‌شود.")
         }
     }
@@ -603,6 +700,72 @@ object SingBoxConfigBuilder {
         return out
     }
 
+    private fun buildAnyTlsOutbound(config: ProxyConfig, tag: String, settings: VpnSettings): JSONObject {
+        val params = extractQueryParams(config.rawUri)
+        val password = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
+        if (password.isBlank()) {
+            throw IllegalArgumentException("رمز عبور برای کانفیگ AnyTLS خالی است.")
+        }
+
+        val out = JSONObject()
+            .put("type", "anytls")
+            .put("tag", tag)
+            .put("server", config.server.trim())
+            .put("server_port", config.port)
+            .put("password", password)
+
+        out.put(
+            "tls",
+            buildTlsObject(
+                serverFallback = config.server,
+                params = params,
+                forceEnabled = true,
+                isReality = false,
+                settings = settings
+            )
+        )
+        return out
+    }
+
+    private fun buildCustomRemoteDnsServer(rawUrl: String): JSONObject {
+        val trimmed = rawUrl.trim()
+        val obj = JSONObject()
+            .put("tag", "remote_dns")
+            .put("detour", OUTBOUND_PROXY_TAG)
+
+        return try {
+            when {
+                trimmed.startsWith("tls://", ignoreCase = true) -> {
+                    val hostPort = trimmed.substringAfter("://").substringBefore("/")
+                    val host = hostPort.substringBefore(":").ifBlank { "1.1.1.1" }
+                    val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
+                    obj.put("type", "tls").put("server", host).put("server_port", port)
+                }
+                trimmed.startsWith("quic://", ignoreCase = true) -> {
+                    val hostPort = trimmed.substringAfter("://").substringBefore("/")
+                    val host = hostPort.substringBefore(":").ifBlank { "dns.adguard-dns.com" }
+                    val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
+                    obj.put("type", "quic").put("server", host).put("server_port", port)
+                }
+                trimmed.startsWith("https://", ignoreCase = true) -> {
+                    val afterScheme = trimmed.substringAfter("://")
+                    val authority = afterScheme.substringBefore("/")
+                    val path = if (afterScheme.contains("/")) "/" + afterScheme.substringAfter("/") else "/dns-query"
+                    val host = authority.substringBefore(":").ifBlank { "1.1.1.1" }
+                    val port = authority.substringAfter(":", "443").toIntOrNull()?.takeIf { it in 1..65535 } ?: 443
+                    obj.put("type", "https").put("server", host).put("server_port", port)
+                    if (path != "/dns-query" && path.isNotBlank()) {
+                        obj.put("path", path)
+                    }
+                    obj
+                }
+                else -> obj.put("type", "https").put("server", "1.1.1.1").put("server_port", 443)
+            }
+        } catch (_: Throwable) {
+            obj.put("type", "https").put("server", "1.1.1.1").put("server_port", 443)
+        }
+    }
+
     private fun buildMultiplexObject(): JSONObject {
         return JSONObject()
             .put("enabled", true)
@@ -677,6 +840,15 @@ object SingBoxConfigBuilder {
         if (!isReality && settings.enableTlsFragment) {
             tls.put("fragment", true)
             tls.put("fragment_fallback_delay", "500ms")
+        }
+
+        if (!isReality && settings.enableEch) {
+            val ech = JSONObject().put("enabled", true)
+            val queryDomain = settings.echQueryDomain.trim()
+            if (queryDomain.isNotBlank()) {
+                ech.put("query_server_name", queryDomain)
+            }
+            tls.put("ech", ech)
         }
 
         return tls

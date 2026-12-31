@@ -16,7 +16,7 @@ object ConfigParser {
 
     // Matches any URI starting with supported proxy schemes regardless of surrounding text
     private val PROXY_URI_REGEX = Regex(
-        """(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic)://[^\s\r\n"'<>\u200B\u200C\u200D\uFEFF]+"""
+        """(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|anytls)://[^\s\r\n"'<>\u200B\u200C\u200D\uFEFF]+"""
     )
 
     /**
@@ -207,6 +207,7 @@ object ConfigParser {
             trimmed.startsWith("ss://", ignoreCase = true) -> parseShadowsocks(trimmed)
             trimmed.startsWith("hysteria2://", ignoreCase = true) || trimmed.startsWith("hy2://", ignoreCase = true) -> parseHysteria2(trimmed)
             trimmed.startsWith("tuic://", ignoreCase = true) -> parseTuic(trimmed)
+            trimmed.startsWith("anytls://", ignoreCase = true) -> parseAnyTls(trimmed)
             else -> null
         }
     }
@@ -437,6 +438,34 @@ object ConfigParser {
         }
     }
 
+    private fun parseAnyTls(rawUri: String): ProxyConfig? {
+        return try {
+            val (password, host, port, queryMap, remark) = parseCustomUri(rawUri, "anytls", 443) ?: return null
+            if (host.isBlank() || port !in 1..65535) return null
+
+            val sni = queryMap["sni"] ?: queryMap["peer"] ?: ""
+            val (finalCode, finalName, finalFlag) = inferGeo(remark, host, sni, "")
+
+            ProxyConfig(
+                id = UUID.randomUUID().toString(),
+                name = remark.ifBlank { "AnyTLS-$host:$port" },
+                protocol = ProtocolType.ANYTLS,
+                server = host,
+                port = port,
+                rawUri = rawUri,
+                uuidOrPassword = password,
+                security = "tls",
+                network = "tcp",
+                sni = sni,
+                countryCode = finalCode,
+                countryName = finalName,
+                flagEmoji = finalFlag
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun inferGeo(remark: String, host: String, sni: String, hostHeader: String): Triple<String, String, String> {
         // Never trust fake/random flag emojis from public subscription remarks!
         // Real IP geolocation runs immediately after import and fills verified flag + city + ISP.
@@ -545,6 +574,7 @@ object ConfigParser {
                                 "shadowsocks", "ss" -> ProtocolType.SHADOWSOCKS
                                 "hysteria2", "hy2" -> ProtocolType.HYSTERIA2
                                 "tuic" -> ProtocolType.TUIC
+                                "anytls" -> ProtocolType.ANYTLS
                                 else -> continue
                             }
                             val (code, name, flag) = inferGeo(tag, server, "", "")
@@ -592,6 +622,7 @@ object ConfigParser {
                         "ss", "shadowsocks" -> ProtocolType.SHADOWSOCKS
                         "hysteria2", "hy2" -> ProtocolType.HYSTERIA2
                         "tuic" -> ProtocolType.TUIC
+                        "anytls" -> ProtocolType.ANYTLS
                         else -> continue
                     }
                     val (code, countryName, flag) = inferGeo(name, server, sni, "")

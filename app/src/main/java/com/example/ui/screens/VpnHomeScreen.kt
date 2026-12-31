@@ -108,6 +108,7 @@ fun VpnHomeScreen(
     onSelectAutoMode: (Boolean) -> Unit,
     onOpenServers: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPowerTools: () -> Unit = {},
     onRefreshIp: () -> Unit,
     onTestTunnelPing: () -> Unit,
     onCycleStack: () -> Unit,
@@ -264,6 +265,30 @@ fun VpnHomeScreen(
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // v4.0 Cyber Power Tools Button (48.dp touch target)
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF060B12).copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .border(0.8.dp, AppleTeal.copy(alpha = 0.42f), CircleShape)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                onOpenPowerTools()
+                            },
+                            modifier = Modifier.testTag("home_power_tools_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "ابزارهای پیشرفته v4.0",
+                                tint = AppleTeal,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }

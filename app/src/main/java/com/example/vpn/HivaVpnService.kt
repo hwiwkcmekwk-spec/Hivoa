@@ -111,6 +111,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private var activeUnderlyingNetwork: Network? = null
 
     private var lastNotificationUpdateMs: Long = 0L
+    private var lastWidgetUpdateMs: Long = 0L
 
     private val connectivityManager by lazy {
         getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -265,6 +266,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             engineLabel = engineLabel
         )
         HivaQuickTileService.requestUpdate(this)
+        HivaVpnWidgetProvider.updateAll(applicationContext)
+        CoreLogBuffer.info("CONNECT", "Starting $configName [$engineLabel]")
 
         serviceScope.launch {
             startTunnel(primaryJson = configJson, fallbackJson = fallbackJson)
@@ -292,8 +295,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
             try {
                 server.checkConfig(primaryJson)
+                CoreLogBuffer.ok("CHECK", "Config validated successfully ($effectiveEngineLabel)")
             } catch (primaryErr: Throwable) {
                 Log.w(TAG, "Primary checkConfig failed, attempting safe fallback: ${primaryErr.message}")
+                CoreLogBuffer.warn("FALLBACK", "Primary config rejected: ${primaryErr.message?.take(90) ?: "unknown"}")
                 if (!fallbackJson.isNullOrBlank()) {
                     try {
                         server.checkConfig(fallbackJson)
@@ -301,9 +306,11 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         effectiveEngineLabel = "GVISOR · DoH (ایمن)"
                         currentEngineLabel = effectiveEngineLabel
                         currentConfigJson = fallbackJson
+                        CoreLogBuffer.ok("FALLBACK", "Switched cleanly to safe mode")
                     } catch (fallbackErr: Throwable) {
                         val reason = humanizeError(fallbackErr)
                         Log.e(TAG, "Fallback checkConfig also failed: $reason", fallbackErr)
+                        CoreLogBuffer.error("ERROR", "Fallback failed: $reason")
                         VpnStateHolder.setError(reason)
                         stopVpnInternal(preserveError = true)
                         return
@@ -311,11 +318,18 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 } else {
                     val reason = humanizeError(primaryErr)
                     Log.e(TAG, "sing-box checkConfig failed: $reason", primaryErr)
+                    CoreLogBuffer.error("ERROR", reason)
                     VpnStateHolder.setError(reason)
                     stopVpnInternal(preserveError = true)
                     return
                 }
             }
+
+            val curSettings = VpnSettingsStore.settings.value
+            if (curSettings.enableEch) CoreLogBuffer.info("ECH", "TLS 1.3 ECH enabled (${curSettings.echQueryDomain.ifBlank { "auto" }})")
+            if (curSettings.enableAdBlock) CoreLogBuffer.info("ADBLOCK", "Domain rejection shield active")
+            if (curSettings.enableLanShare) CoreLogBuffer.info("LAN", "Mixed proxy listening on 0.0.0.0:${curSettings.effectiveLanPort}")
+            if (curSettings.multiHopEnabled && curSettings.chainRelayConfigId.isNotBlank()) CoreLogBuffer.info("CHAIN", "Multi-Hop relay detour active")
 
             val overrideOptions = OverrideOptions().apply {
                 autoRedirect = false
@@ -328,7 +342,9 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             }
 
             VpnStateHolder.setConnected(engineLabel = effectiveEngineLabel.ifBlank { null })
+            CoreLogBuffer.ok("TUNNEL", "Connected → $currentDisplayName")
             HivaQuickTileService.requestUpdate(this)
+            HivaVpnWidgetProvider.updateAll(applicationContext)
             updateNotification(
                 title = getString(R.string.vpn_notif_title_connected),
                 text = currentDisplayName,
@@ -340,6 +356,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         } catch (e: Throwable) {
             val reason = humanizeError(e)
             Log.e(TAG, "Failed to start sing-box VPN service: $reason", e)
+            CoreLogBuffer.error("FATAL", reason)
             VpnStateHolder.setError(reason)
             stopVpnInternal(preserveError = true)
         }
@@ -391,6 +408,11 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         text = rateText,
                         force = false
                     )
+                    val now = System.currentTimeMillis()
+                    if (now - lastWidgetUpdateMs >= 4000L) {
+                        lastWidgetUpdateMs = now
+                        HivaVpnWidgetProvider.updateAll(applicationContext)
+                    }
                 }
             }
             val client = Libbox.newCommandClient(handler, options)
@@ -469,8 +491,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 elapsedMs
             }
             VpnStateHolder.setTunnelLatency(reported)
+            CoreLogBuffer.ok("URLTEST", "Tunnel RTT: ${reported}ms ($targetTag)")
         } catch (e: Throwable) {
             Log.w(TAG, "In-tunnel urlTest failed: ${e.message}")
+            CoreLogBuffer.warn("URLTEST", "Probe failed: ${e.message?.take(60) ?: "timeout"}")
             VpnStateHolder.setTunnelLatency(if (lastObservedGroupDelayMs > 0L) lastObservedGroupDelayMs else -1L)
         }
     }
@@ -514,8 +538,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             } finally {
                 if (!preserveError) {
                     VpnStateHolder.setDisconnected()
+                    CoreLogBuffer.info("STOP", "Tunnel closed cleanly")
                 }
                 HivaQuickTileService.requestUpdate(this@HivaVpnService)
+                HivaVpnWidgetProvider.updateAll(applicationContext)
                 try {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -928,6 +954,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun writeDebugMessage(message: String?) {
         if (!message.isNullOrBlank()) {
             Log.d(TAG, message)
+            CoreLogBuffer.info("CORE", message)
         }
     }
 
@@ -1142,16 +1169,24 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         fun start(
             context: Context,
             config: ProxyConfig,
-            settings: VpnSettings = VpnSettingsStore.settings.value
+            settings: VpnSettings = VpnSettingsStore.settings.value,
+            chainRelayConfig: ProxyConfig? = null
         ): String? {
             val configJson = try {
-                SingBoxConfigBuilder.buildConfigJson(config, includeTun = true, settings = settings)
+                SingBoxConfigBuilder.buildConfigJson(
+                    config = config,
+                    includeTun = true,
+                    settings = settings,
+                    chainRelayConfig = chainRelayConfig
+                )
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "کانفیگ نامعتبر است."
+                CoreLogBuffer.error("BUILD", msg)
                 VpnStateHolder.setError(msg)
                 return msg
             } catch (e: Throwable) {
                 val msg = "خطا در آماده‌سازی کانفیگ: ${e.message?.take(80) ?: "unknown"}"
+                CoreLogBuffer.error("BUILD", msg)
                 VpnStateHolder.setError(msg)
                 return msg
             }
@@ -1160,7 +1195,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 SingBoxConfigBuilder.buildConfigJson(
                     config = config,
                     includeTun = true,
-                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings)
+                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings),
+                    chainRelayConfig = null
                 )
             }.getOrNull()
 
@@ -1194,20 +1230,24 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         fun startAuto(
             context: Context,
             candidates: List<ProxyConfig>,
-            settings: VpnSettings = VpnSettingsStore.settings.value
+            settings: VpnSettings = VpnSettingsStore.settings.value,
+            chainRelayConfig: ProxyConfig? = null
         ): String? {
             val (configJson, groupSize) = try {
                 SingBoxConfigBuilder.buildAutoGroupConfigJson(
                     candidates = candidates,
                     includeTun = true,
-                    settings = settings
+                    settings = settings,
+                    chainRelayConfig = chainRelayConfig
                 )
             } catch (e: IllegalArgumentException) {
                 val msg = e.message ?: "سرور مناسبی برای اتصال هوشمند یافت نشد."
+                CoreLogBuffer.error("BUILD", msg)
                 VpnStateHolder.setError(msg)
                 return msg
             } catch (e: Throwable) {
                 val msg = "خطا در ساخت گروه هوشمند: ${e.message?.take(80) ?: "unknown"}"
+                CoreLogBuffer.error("BUILD", msg)
                 VpnStateHolder.setError(msg)
                 return msg
             }
@@ -1216,7 +1256,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 SingBoxConfigBuilder.buildAutoGroupConfigJson(
                     candidates = candidates,
                     includeTun = true,
-                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings)
+                    settings = SingBoxConfigBuilder.safeFallbackSettings(settings),
+                    chainRelayConfig = null
                 ).first
             }.getOrNull()
 

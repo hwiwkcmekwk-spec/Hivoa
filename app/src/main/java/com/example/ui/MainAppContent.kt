@@ -78,6 +78,7 @@ import com.example.model.ProxyConfig
 import com.example.ui.components.AmbientBackdrop2027
 import com.example.ui.components.AppTopBar
 import com.example.ui.components.ConfigDetailSheetOverlay
+import com.example.ui.components.CyberPowerToolsSheetOverlay
 import com.example.ui.components.NetworkAuraState
 import com.example.ui.components.PingHistoryTracker
 import com.example.ui.components.VpnSettingsSheetOverlay
@@ -95,6 +96,7 @@ import com.example.ui.theme.HivaTheme
 import com.example.vpn.DnsMode
 import com.example.vpn.HivaVpnService
 import com.example.vpn.RoutingMode
+import com.example.vpn.SubscriptionSyncJobService
 import com.example.vpn.TunStackMode
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnSettings
@@ -126,6 +128,7 @@ fun MainAppContent(
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var selectedDetailConfigId by remember { mutableStateOf<String?>(null) }
     var showVpnSettings by remember { mutableStateOf(false) }
+    var showPowerTools by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(context) {
@@ -156,13 +159,16 @@ fun MainAppContent(
 
     fun launchPendingNow(req: PendingVpnRequest) {
         val currentSettings = VpnSettingsStore.settings.value
+        val relayConfig = if (currentSettings.multiHopEnabled && currentSettings.chainRelayConfigId.isNotBlank()) {
+            configs.firstOrNull { it.id == currentSettings.chainRelayConfigId }
+        } else null
         val err = when (req) {
             is PendingVpnRequest.Single -> {
                 selectedVpnConfigId = req.config.id
-                HivaVpnService.start(context, req.config, currentSettings)
+                HivaVpnService.start(context, req.config, currentSettings, chainRelayConfig = relayConfig)
             }
             is PendingVpnRequest.Auto -> {
-                HivaVpnService.startAuto(context, req.candidates, currentSettings)
+                HivaVpnService.startAuto(context, req.candidates, currentSettings, chainRelayConfig = relayConfig)
             }
         }
         if (err != null) {
@@ -289,6 +295,16 @@ fun MainAppContent(
     // Pure UI-side ping history observer for inline sparklines
     LaunchedEffect(configs) {
         PingHistoryTracker.observe(configs)
+    }
+
+    // Keep ViewModel pinned IDs in sync with persistent VpnSettingsStore
+    LaunchedEffect(vpnSettings.pinnedConfigIds) {
+        viewModel.syncPinnedIds(vpnSettings.pinnedConfigIds)
+    }
+
+    // Keep native JobScheduler periodic auto-sync in sync with user setting
+    LaunchedEffect(vpnSettings.autoSyncHours) {
+        SubscriptionSyncJobService.schedule(context, vpnSettings.autoSyncHours)
     }
 
     val aliveCount = configs.count { it.isAlive }
@@ -510,6 +526,9 @@ fun MainAppContent(
                             onOpenSettings = {
                                 showVpnSettings = true
                             },
+                            onOpenPowerTools = {
+                                showPowerTools = true
+                            },
                             onRefreshIp = {
                                 viewModel.fetchMyIp()
                             },
@@ -547,6 +566,15 @@ fun MainAppContent(
                                 selectedDetailConfigId = cfg.id
                             },
                             vpnTelemetry = vpnTelemetry,
+                            pinnedIds = vpnSettings.pinnedConfigIds,
+                            onTogglePin = { id ->
+                                VpnSettingsStore.update(context) { cur ->
+                                    val next = cur.pinnedConfigIds.toMutableSet()
+                                    if (!next.add(id)) next.remove(id)
+                                    cur.copy(pinnedConfigIds = next)
+                                }
+                            },
+                            onOpenPowerTools = { showPowerTools = true },
                             onToggleVpnConfig = { cfg -> toggleVpnForConfig(cfg) }
                         )
                         AppTab.EXTRACTOR -> ExtractorScreen(viewModel = viewModel)
@@ -589,6 +617,7 @@ fun MainAppContent(
             visible = showVpnSettings,
             settings = vpnSettings,
             isVpnConnected = vpnTelemetry.state == VpnConnectionState.CONNECTED || vpnTelemetry.state == VpnConnectionState.CONNECTING,
+            configs = configs,
             onUpdate = { transform -> VpnSettingsStore.update(context, transform) },
             onResetTurbo = {
                 VpnSettingsStore.update(context) { VpnSettings(autoBestMode = it.autoBestMode) }
@@ -603,6 +632,25 @@ fun MainAppContent(
                 }
             },
             onDismiss = { showVpnSettings = false }
+        )
+
+        // v4.0 Cyber-Ops Power Tools Overlay (CF Clean IP, Leak Guard, LAN Share QR, Logs, Backup/Auto-Sync)
+        CyberPowerToolsSheetOverlay(
+            visible = showPowerTools,
+            settings = vpnSettings,
+            configs = configs,
+            isVpnConnected = vpnTelemetry.state == VpnConnectionState.CONNECTED,
+            onUpdateSettings = { transform -> VpnSettingsStore.update(context, transform) },
+            onApplyCleanIp = { cleanIp -> viewModel.applyCleanIpToCdnNodes(cleanIp) },
+            onRestoreBackup = { payload ->
+                payload.settings?.let { restored ->
+                    VpnSettingsStore.update(context) { restored }
+                }
+                if (payload.configs.isNotEmpty()) {
+                    viewModel.importRestoredConfigs(payload.configs)
+                }
+            },
+            onDismiss = { showPowerTools = false }
         )
     }
 }

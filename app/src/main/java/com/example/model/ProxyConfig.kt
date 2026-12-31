@@ -7,6 +7,7 @@ enum class ProtocolType(val label: String, val badgeColorHex: Long) {
     SHADOWSOCKS("SS", 0xFFFBBF24),
     HYSTERIA2("Hy2", 0xFFFB7185),
     TUIC("TUIC", 0xFFA78BFA),
+    ANYTLS("AnyTLS", 0xFF22D3EE),
     OTHER("Proxy", 0xFF94A3B8)
 }
 
@@ -84,6 +85,7 @@ data class ProxyConfig(
             val net = network.lowercase()
             return when {
                 protocol == ProtocolType.HYSTERIA2 || protocol == ProtocolType.TUIC -> "QUIC"
+                protocol == ProtocolType.ANYTLS -> "ANYTLS"
                 sec == "reality" -> "REALITY"
                 net == "ws" && sec == "tls" -> "WS+TLS"
                 net == "ws" -> "WS"

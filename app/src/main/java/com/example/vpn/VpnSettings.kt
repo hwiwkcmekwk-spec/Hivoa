@@ -40,6 +40,20 @@ val POPULAR_BYPASS_APPS: List<BypassAppPreset> = listOf(
     BypassAppPreset("com.tapsi.passenger", "تپسی", "🟧")
 )
 
+data class DnsPreset(
+    val label: String,
+    val badge: String,
+    val url: String
+)
+
+val DNS_PRESETS: List<DnsPreset> = listOf(
+    DnsPreset("Cloudflare DoH", "DoH", "https://1.1.1.1/dns-query"),
+    DnsPreset("Quad9 DoH", "DoH", "https://9.9.9.9/dns-query"),
+    DnsPreset("AdGuard DoH", "AD-DNS", "https://dns.adguard-dns.com/dns-query"),
+    DnsPreset("Cloudflare DoT", "DoT", "tls://1.1.1.1:853"),
+    DnsPreset("AdGuard DoQ", "DoQ", "quic://dns.adguard-dns.com:853")
+)
+
 data class VpnSettings(
     val autoBestMode: Boolean = true,
     val stackMode: TunStackMode = TunStackMode.MIXED,
@@ -51,13 +65,34 @@ data class VpnSettings(
     val enableTlsFragment: Boolean = false,
     val utlsFingerprint: String = "chrome",
     val enableIpv6: Boolean = false,
-    val excludedPackages: Set<String> = emptySet()
+    val excludedPackages: Set<String> = emptySet(),
+    // v4.0 Flagship Power Options
+    val enableEch: Boolean = false,
+    val echQueryDomain: String = "cloudflare-ech.com",
+    val enableAdBlock: Boolean = true,
+    val customDnsUrl: String = "https://1.1.1.1/dns-query",
+    val enableLanShare: Boolean = false,
+    val lanProxyPort: Int = 10809,
+    val multiHopEnabled: Boolean = false,
+    val chainRelayConfigId: String = "",
+    val pinnedConfigIds: Set<String> = emptySet(),
+    val autoSyncHours: Int = 0
 ) {
     val effectiveMtu: Int
         get() = if (stackMode == TunStackMode.GVISOR) mtu.coerceIn(1280, 1500) else mtu.coerceIn(1280, 9000)
 
+    val effectiveLanPort: Int
+        get() = lanProxyPort.coerceIn(1024, 65535)
+
     val engineSummary: String
-        get() = "${stackMode.id.uppercase()} · ${if (dnsMode == DnsMode.FAKE_IP) "FakeIP" else "DoH"}"
+        get() = buildString {
+            append(stackMode.id.uppercase())
+            append(" · ")
+            append(if (dnsMode == DnsMode.FAKE_IP) "FakeIP" else "DoH")
+            if (enableEch) append(" · ECH")
+            if (enableAdBlock) append(" · SHIELD")
+            if (multiHopEnabled && chainRelayConfigId.isNotBlank()) append(" · HOP2")
+        }
 }
 
 object VpnSettingsStore {
@@ -73,6 +108,16 @@ object VpnSettingsStore {
     private const val KEY_FP = "utls_fp"
     private const val KEY_IPV6 = "enable_ipv6"
     private const val KEY_EXCLUDED = "excluded_pkgs"
+    private const val KEY_ECH = "enable_ech"
+    private const val KEY_ECH_DOMAIN = "ech_query_domain"
+    private const val KEY_ADBLOCK = "enable_adblock"
+    private const val KEY_CUSTOM_DNS = "custom_dns_url"
+    private const val KEY_LAN_SHARE = "enable_lan_share"
+    private const val KEY_LAN_PORT = "lan_proxy_port"
+    private const val KEY_MULTI_HOP = "multi_hop_enabled"
+    private const val KEY_CHAIN_RELAY_ID = "chain_relay_config_id"
+    private const val KEY_PINNED_IDS = "pinned_config_ids"
+    private const val KEY_AUTO_SYNC_HOURS = "auto_sync_hours"
 
     private val _settings = MutableStateFlow(VpnSettings())
     val settings: StateFlow<VpnSettings> = _settings.asStateFlow()
@@ -98,7 +143,17 @@ object VpnSettingsStore {
             enableTlsFragment = prefs.getBoolean(KEY_FRAGMENT, false),
             utlsFingerprint = prefs.getString(KEY_FP, "chrome") ?: "chrome",
             enableIpv6 = prefs.getBoolean(KEY_IPV6, false),
-            excludedPackages = prefs.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet()
+            excludedPackages = prefs.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet(),
+            enableEch = prefs.getBoolean(KEY_ECH, false),
+            echQueryDomain = prefs.getString(KEY_ECH_DOMAIN, "cloudflare-ech.com") ?: "cloudflare-ech.com",
+            enableAdBlock = prefs.getBoolean(KEY_ADBLOCK, true),
+            customDnsUrl = prefs.getString(KEY_CUSTOM_DNS, "https://1.1.1.1/dns-query") ?: "https://1.1.1.1/dns-query",
+            enableLanShare = prefs.getBoolean(KEY_LAN_SHARE, false),
+            lanProxyPort = prefs.getInt(KEY_LAN_PORT, 10809),
+            multiHopEnabled = prefs.getBoolean(KEY_MULTI_HOP, false),
+            chainRelayConfigId = prefs.getString(KEY_CHAIN_RELAY_ID, "") ?: "",
+            pinnedConfigIds = prefs.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
+            autoSyncHours = prefs.getInt(KEY_AUTO_SYNC_HOURS, 0)
         )
     }
 
@@ -118,6 +173,16 @@ object VpnSettingsStore {
             .putString(KEY_FP, next.utlsFingerprint)
             .putBoolean(KEY_IPV6, next.enableIpv6)
             .putStringSet(KEY_EXCLUDED, next.excludedPackages)
+            .putBoolean(KEY_ECH, next.enableEch)
+            .putString(KEY_ECH_DOMAIN, next.echQueryDomain)
+            .putBoolean(KEY_ADBLOCK, next.enableAdBlock)
+            .putString(KEY_CUSTOM_DNS, next.customDnsUrl)
+            .putBoolean(KEY_LAN_SHARE, next.enableLanShare)
+            .putInt(KEY_LAN_PORT, next.effectiveLanPort)
+            .putBoolean(KEY_MULTI_HOP, next.multiHopEnabled)
+            .putString(KEY_CHAIN_RELAY_ID, next.chainRelayConfigId)
+            .putStringSet(KEY_PINNED_IDS, next.pinnedConfigIds)
+            .putInt(KEY_AUTO_SYNC_HOURS, next.autoSyncHours)
             .apply()
     }
 }

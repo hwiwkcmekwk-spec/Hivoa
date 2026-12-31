@@ -67,6 +67,10 @@ import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.HivaTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.example.model.ProxyConfig
+import com.example.vpn.DNS_PRESETS
 import com.example.vpn.DnsMode
 import com.example.vpn.POPULAR_BYPASS_APPS
 import com.example.vpn.RoutingMode
@@ -82,6 +86,7 @@ fun VpnSettingsSheetOverlay(
     visible: Boolean,
     settings: VpnSettings,
     isVpnConnected: Boolean,
+    configs: List<ProxyConfig> = emptyList(),
     onUpdate: ((VpnSettings) -> VpnSettings) -> Unit,
     onResetTurbo: () -> Unit,
     onApplyAndReconnect: () -> Unit,
@@ -175,7 +180,7 @@ fun VpnSettingsSheetOverlay(
                                 }
                                 Column {
                                     Text(
-                                        text = "تنظیمات هسته توربو v3.0",
+                                        text = "تنظیمات هسته توربو v4.0",
                                         color = AppleTextPrimary,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -363,6 +368,139 @@ fun VpnSettingsSheetOverlay(
                                             checked = settings.enableIpv6,
                                             onCheckedChange = { v -> onUpdate { it.copy(enableIpv6 = v) } }
                                         )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "ECH (TLS 1.3 رمزنگاری SNI)",
+                                            subtitle = "مخفی‌سازی کامل دامنه مقصد در TLS 1.3 (کلادفلر)",
+                                            checked = settings.enableEch,
+                                            onCheckedChange = { v -> onUpdate { it.copy(enableEch = v) } }
+                                        )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "سپر تبلیغات و ردیاب (AdBlock)",
+                                            subtitle = "مسدودسازی مستقیم شبکه‌های تبلیغاتی در هسته",
+                                            checked = settings.enableAdBlock,
+                                            onCheckedChange = { v -> onUpdate { it.copy(enableAdBlock = v) } }
+                                        )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "اشتراک‌گذاری LAN / Hotspot",
+                                            subtitle = "پراکسی mixed روی پورت ${settings.effectiveLanPort} برای دستگاه‌های دیگر",
+                                            checked = settings.enableLanShare,
+                                            onCheckedChange = { v -> onUpdate { it.copy(enableLanShare = v) } }
+                                        )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "اتصال چندپرشی (Multi-Hop)",
+                                            subtitle = "عبور زنجیره‌ای ترافیک از یک سرور رله قبل از خروج",
+                                            checked = settings.multiHopEnabled,
+                                            onCheckedChange = { v -> onUpdate { it.copy(multiHopEnabled = v) } }
+                                        )
+                                    }
+                                }
+
+                                // Custom DNS Presets + Field
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "سرور DNS دلخواه (DoH / DoT / DoQ)",
+                                    color = AppleTextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DNS_PRESETS.forEach { preset ->
+                                        val selected = settings.customDnsUrl.equals(preset.url, ignoreCase = true)
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(CircleShape)
+                                                .background(if (selected) AppleTeal.copy(alpha = 0.22f) else paletteColors.surfaceElevated)
+                                                .border(
+                                                    width = if (selected) 1.dp else 0.5.dp,
+                                                    color = if (selected) AppleTeal else Color.White.copy(alpha = 0.08f),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    haptics.tick()
+                                                    onUpdate { it.copy(customDnsUrl = preset.url, dnsMode = DnsMode.DOH) }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                color = if (selected) AppleTeal else AppleTextPrimary,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = settings.customDnsUrl,
+                                    onValueChange = { url -> onUpdate { it.copy(customDnsUrl = url) } },
+                                    singleLine = true,
+                                    label = { Text("آدرس DNS (https://, tls://, quic://)", fontSize = 10.5.sp) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = AppleTeal,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
+                                        focusedTextColor = AppleTextPrimary,
+                                        unfocusedTextColor = AppleTextPrimary
+                                    )
+                                )
+
+                                // Multi-Hop Relay Selector
+                                if (settings.multiHopEnabled && configs.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "انتخاب سرور رله (Hop 1)",
+                                        color = AppleOrange,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val relayCandidates = remember(configs) {
+                                        configs.sortedBy { if (it.isAlive && it.pingMs > 0) it.pingMs else Long.MAX_VALUE }.take(10)
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        relayCandidates.forEach { cfg ->
+                                            val selected = settings.chainRelayConfigId == cfg.id
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(CircleShape)
+                                                    .background(if (selected) AppleOrange.copy(alpha = 0.22f) else paletteColors.surfaceElevated)
+                                                    .border(
+                                                        width = if (selected) 1.dp else 0.5.dp,
+                                                        color = if (selected) AppleOrange else Color.White.copy(alpha = 0.08f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        haptics.tick()
+                                                        onUpdate { it.copy(chainRelayConfigId = if (selected) "" else cfg.id) }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${cfg.flagEmoji} ${cfg.displayTitle.take(14)}",
+                                                    color = if (selected) AppleOrange else AppleTextPrimary,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

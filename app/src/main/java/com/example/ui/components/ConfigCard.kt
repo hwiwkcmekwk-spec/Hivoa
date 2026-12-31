@@ -37,6 +37,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -96,6 +98,8 @@ fun ConfigCard(
     isTesting: Boolean = false,
     isVpnConnected: Boolean = false,
     isVpnConnecting: Boolean = false,
+    isPinned: Boolean = false,
+    onTogglePin: ((String) -> Unit)? = null,
     onToggleConnect: ((ProxyConfig) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -615,6 +619,23 @@ fun ConfigCard(
                                 contentDescription = "تست Gemini",
                                 tint = if (config.geminiStatus == GeminiStatus.SUPPORTED) GeminiPurple else AppleTextSecondary,
                                 modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+
+                    if (onTogglePin != null) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onTogglePin(config.id)
+                            },
+                            modifier = Modifier.testTag("pin_config_${config.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                                contentDescription = if (isPinned) "حذف از محبوب‌ها" else "افزودن به محبوب‌ها",
+                                tint = if (isPinned) AppleOrange else AppleTextTertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

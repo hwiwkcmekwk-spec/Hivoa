@@ -73,6 +73,15 @@ class ConfigHubViewModel : ViewModel() {
     private val _filterGeminiOnly = MutableStateFlow(false)
     val filterGeminiOnly: StateFlow<Boolean> = _filterGeminiOnly.asStateFlow()
 
+    private val _filterPinnedOnly = MutableStateFlow(false)
+    val filterPinnedOnly: StateFlow<Boolean> = _filterPinnedOnly.asStateFlow()
+
+    private val _selectedCountry = MutableStateFlow<String?>(null)
+    val selectedCountry: StateFlow<String?> = _selectedCountry.asStateFlow()
+
+    private val _pinnedIds = MutableStateFlow<Set<String>>(emptySet())
+    val pinnedIds: StateFlow<Set<String>> = _pinnedIds.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -93,27 +102,44 @@ class ConfigHubViewModel : ViewModel() {
     private val _filterFlow = combine(
         _selectedProtocol,
         _filterAliveOnly,
-        _filterGeminiOnly
-    ) { proto, alive, gemini ->
-        Triple(proto, alive, gemini)
+        _filterGeminiOnly,
+        _filterPinnedOnly,
+        _selectedCountry
+    ) { proto, alive, gemini, pinnedOnly, country ->
+        FilterState(proto, alive, gemini, pinnedOnly, country)
     }
+
+    private data class FilterState(
+        val proto: ProtocolType?,
+        val aliveOnly: Boolean,
+        val geminiOnly: Boolean,
+        val pinnedOnly: Boolean,
+        val country: String?
+    )
 
     val filteredConfigs: StateFlow<List<ProxyConfig>> = combine(
         _configs,
         _filterFlow,
         _searchQuery,
-        _sortOption
-    ) { allConfigs, (proto, aliveOnly, geminiOnly), query, sort ->
+        _sortOption,
+        _pinnedIds
+    ) { allConfigs, fs, query, sort, pinned ->
         var res = allConfigs
 
-        if (proto != null) {
-            res = res.filter { it.protocol == proto }
+        if (fs.proto != null) {
+            res = res.filter { it.protocol == fs.proto }
         }
-        if (aliveOnly) {
+        if (fs.aliveOnly) {
             res = res.filter { it.isAlive }
         }
-        if (geminiOnly) {
+        if (fs.geminiOnly) {
             res = res.filter { it.geminiStatus == GeminiStatus.SUPPORTED }
+        }
+        if (fs.pinnedOnly) {
+            res = res.filter { it.id in pinned }
+        }
+        if (!fs.country.isNullOrBlank()) {
+            res = res.filter { it.countryCode.equals(fs.country, ignoreCase = true) }
         }
         if (query.isNotBlank()) {
             val q = query.trim().lowercase()
@@ -131,13 +157,20 @@ class ConfigHubViewModel : ViewModel() {
 
         when (sort) {
             SortOption.LOWEST_PING -> res.sortedWith(
-                compareBy<ProxyConfig> { if (it.isAlive && it.pingMs > 0) 0 else 1 }
+                compareByDescending<ProxyConfig> { if (it.id in pinned) 1 else 0 }
+                    .thenBy { if (it.isAlive && it.pingMs > 0) 0 else 1 }
                     .thenByDescending { if (it.geminiStatus == GeminiStatus.SUPPORTED) 1 else 0 }
                     .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
             )
-            SortOption.COUNTRY -> res.sortedBy { it.countryName.ifBlank { "zzz" } }
-            SortOption.PROTOCOL -> res.sortedBy { it.protocol.name }
-            SortOption.NEWEST -> res
+            SortOption.COUNTRY -> res.sortedWith(
+                compareByDescending<ProxyConfig> { if (it.id in pinned) 1 else 0 }
+                    .thenBy { it.countryName.ifBlank { "zzz" } }
+            )
+            SortOption.PROTOCOL -> res.sortedWith(
+                compareByDescending<ProxyConfig> { if (it.id in pinned) 1 else 0 }
+                    .thenBy { it.protocol.name }
+            )
+            SortOption.NEWEST -> res.sortedByDescending { if (it.id in pinned) 1 else 0 }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, _configs.value)
 
@@ -680,5 +713,59 @@ class ConfigHubViewModel : ViewModel() {
         _configs.value = emptyList()
         persistConfigs()
         _statusMessage.value = "تمام کانفیگ‌ها پاک شدند."
+    }
+
+    fun syncPinnedIds(ids: Set<String>) {
+        _pinnedIds.value = ids
+    }
+
+    fun toggleFilterPinnedOnly() {
+        _filterPinnedOnly.value = !_filterPinnedOnly.value
+    }
+
+    fun setSelectedCountry(countryCode: String?) {
+        _selectedCountry.value = if (_selectedCountry.value == countryCode) null else countryCode
+    }
+
+    fun applyCleanIpToCdnNodes(cleanIp: String): Int {
+        var updatedCount = 0
+        val next = _configs.value.map { cfg ->
+            val isCdn = cfg.countryCode.equals("CDN", ignoreCase = true) ||
+                cfg.network.equals("ws", ignoreCase = true) ||
+                cfg.network.equals("grpc", ignoreCase = true)
+            if (isCdn && cfg.server != cleanIp) {
+                val updatedUri = com.example.network.CloudflareCleanIpScanner.applyCleanIpToUri(
+                    rawUri = cfg.rawUri,
+                    oldServer = cfg.server,
+                    cleanIp = cleanIp
+                )
+                if (updatedUri != cfg.rawUri) {
+                    updatedCount++
+                    cfg.copy(
+                        server = cleanIp,
+                        rawUri = updatedUri,
+                        sni = cfg.sni.ifBlank { cfg.server },
+                        hostHeader = cfg.hostHeader.ifBlank { cfg.server },
+                        countryCode = "CDN",
+                        countryName = "کلادفلر CDN",
+                        flagEmoji = "☁️"
+                    )
+                } else cfg
+            } else cfg
+        }
+        if (updatedCount > 0) {
+            _configs.value = next
+            persistConfigs()
+            _statusMessage.value = "IP تمیز روی $updatedCount سرور اعمال شد."
+        }
+        return updatedCount
+    }
+
+    fun importRestoredConfigs(restored: List<ProxyConfig>) {
+        if (restored.isEmpty()) return
+        val merged = (restored + _configs.value).distinctBy { it.deduplicationKey }
+        _configs.value = merged
+        persistConfigs()
+        _statusMessage.value = "${restored.size} سرور بازیابی و ادغام شد."
     }
 }
