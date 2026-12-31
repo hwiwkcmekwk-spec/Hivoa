@@ -21,6 +21,18 @@ enum class RoutingMode(val id: String, val label: String, val subtitle: String) 
     GLOBAL("global", "سراسری (Global)", "عبور صددرصد ترافیک دستگاه از داخل تونل")
 }
 
+enum class ConnectionPreset(
+    val id: String,
+    val label: String,
+    val badge: String,
+    val subtitle: String
+) {
+    SAFE_MOBILE("safe_mobile", "موبایل پایدار", "SAFE", "بهترین برای همراه اول/ایرانسل (gVisor · MTU 1380)"),
+    TURBO_SPEED("turbo", "توربو سرعت", "FAST", "حداکثر سرعت دانلود و وب‌گردی (Mixed · FakeIP)"),
+    STEALTH_DPI("stealth", "ضد‌DPI حداکثر", "STEALTH", "عبور از فیلترینگ شدید (Fragment · ECH · MTU 1280)"),
+    GAMING("gaming", "گیمینگ", "PING", "کمترین لگ و جیتر برای بازی آنلاین (System · بدون Mux)")
+}
+
 data class BypassAppPreset(
     val packageName: String,
     val label: String,
@@ -57,27 +69,82 @@ val DNS_PRESETS: List<DnsPreset> = listOf(
 data class VpnSettings(
     val autoBestMode: Boolean = true,
     val stackMode: TunStackMode = TunStackMode.MIXED,
-    val dnsMode: DnsMode = DnsMode.FAKE_IP,
+    val dnsMode: DnsMode = DnsMode.DOH,
     val routingMode: RoutingMode = RoutingMode.SMART_BYPASS,
-    val mtu: Int = 9000,
-    val tcpFastOpen: Boolean = true,
+    val mtu: Int = 1400,
+    val tcpFastOpen: Boolean = false,
     val enableMultiplex: Boolean = false,
     val enableTlsFragment: Boolean = false,
     val utlsFingerprint: String = "chrome",
     val enableIpv6: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
-    // v4.0 Flagship Power Options
+    // v4.0–v5.0 Flagship Power Options
     val enableEch: Boolean = false,
     val echQueryDomain: String = "cloudflare-ech.com",
-    val enableAdBlock: Boolean = true,
+    val enableAdBlock: Boolean = false,
     val customDnsUrl: String = "https://1.1.1.1/dns-query",
     val enableLanShare: Boolean = false,
     val lanProxyPort: Int = 10809,
     val multiHopEnabled: Boolean = false,
     val chainRelayConfigId: String = "",
     val pinnedConfigIds: Set<String> = emptySet(),
-    val autoSyncHours: Int = 0
+    val autoSyncHours: Int = 0,
+    val activePresetId: String = ConnectionPreset.SAFE_MOBILE.id
 ) {
+    fun applyPreset(preset: ConnectionPreset): VpnSettings = when (preset) {
+        ConnectionPreset.SAFE_MOBILE -> copy(
+            stackMode = TunStackMode.GVISOR,
+            dnsMode = DnsMode.DOH,
+            routingMode = RoutingMode.SMART_BYPASS,
+            mtu = 1380,
+            tcpFastOpen = false,
+            enableMultiplex = false,
+            enableTlsFragment = true,
+            enableEch = false,
+            enableAdBlock = false,
+            utlsFingerprint = "chrome",
+            activePresetId = preset.id
+        )
+        ConnectionPreset.TURBO_SPEED -> copy(
+            stackMode = TunStackMode.MIXED,
+            dnsMode = DnsMode.FAKE_IP,
+            routingMode = RoutingMode.SMART_BYPASS,
+            mtu = 1420,
+            tcpFastOpen = false,
+            enableMultiplex = false,
+            enableTlsFragment = false,
+            enableEch = false,
+            enableAdBlock = true,
+            utlsFingerprint = "chrome",
+            activePresetId = preset.id
+        )
+        ConnectionPreset.STEALTH_DPI -> copy(
+            stackMode = TunStackMode.MIXED,
+            dnsMode = DnsMode.DOH,
+            routingMode = RoutingMode.SMART_BYPASS,
+            mtu = 1280,
+            tcpFastOpen = false,
+            enableMultiplex = false,
+            enableTlsFragment = true,
+            enableEch = true,
+            enableAdBlock = false,
+            utlsFingerprint = "randomized",
+            activePresetId = preset.id
+        )
+        ConnectionPreset.GAMING -> copy(
+            stackMode = TunStackMode.SYSTEM,
+            dnsMode = DnsMode.FAKE_IP,
+            routingMode = RoutingMode.SMART_BYPASS,
+            mtu = 1400,
+            tcpFastOpen = false,
+            enableMultiplex = false,
+            enableTlsFragment = false,
+            enableEch = false,
+            enableAdBlock = true,
+            utlsFingerprint = "chrome",
+            activePresetId = preset.id
+        )
+    }
     val effectiveMtu: Int
         get() = if (stackMode == TunStackMode.GVISOR) mtu.coerceIn(1280, 1500) else mtu.coerceIn(1280, 9000)
 
@@ -118,6 +185,7 @@ object VpnSettingsStore {
     private const val KEY_CHAIN_RELAY_ID = "chain_relay_config_id"
     private const val KEY_PINNED_IDS = "pinned_config_ids"
     private const val KEY_AUTO_SYNC_HOURS = "auto_sync_hours"
+    private const val KEY_ACTIVE_PRESET = "active_preset_id"
 
     private val _settings = MutableStateFlow(VpnSettings())
     val settings: StateFlow<VpnSettings> = _settings.asStateFlow()
@@ -130,15 +198,15 @@ object VpnSettingsStore {
         loaded = true
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val stackId = prefs.getString(KEY_STACK, TunStackMode.MIXED.id)
-        val dnsId = prefs.getString(KEY_DNS, DnsMode.FAKE_IP.id)
+        val dnsId = prefs.getString(KEY_DNS, DnsMode.DOH.id)
         val routeId = prefs.getString(KEY_ROUTING, RoutingMode.SMART_BYPASS.id)
         _settings.value = VpnSettings(
             autoBestMode = prefs.getBoolean(KEY_AUTO_BEST, true),
             stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.MIXED,
-            dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.FAKE_IP,
+            dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.DOH,
             routingMode = RoutingMode.entries.firstOrNull { it.id == routeId } ?: RoutingMode.SMART_BYPASS,
-            mtu = prefs.getInt(KEY_MTU, 9000),
-            tcpFastOpen = prefs.getBoolean(KEY_TFO, true),
+            mtu = prefs.getInt(KEY_MTU, 1400).coerceIn(1280, 1500),
+            tcpFastOpen = prefs.getBoolean(KEY_TFO, false),
             enableMultiplex = prefs.getBoolean(KEY_MUX, false),
             enableTlsFragment = prefs.getBoolean(KEY_FRAGMENT, false),
             utlsFingerprint = prefs.getString(KEY_FP, "chrome") ?: "chrome",
@@ -146,14 +214,15 @@ object VpnSettingsStore {
             excludedPackages = prefs.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet(),
             enableEch = prefs.getBoolean(KEY_ECH, false),
             echQueryDomain = prefs.getString(KEY_ECH_DOMAIN, "cloudflare-ech.com") ?: "cloudflare-ech.com",
-            enableAdBlock = prefs.getBoolean(KEY_ADBLOCK, true),
+            enableAdBlock = prefs.getBoolean(KEY_ADBLOCK, false),
             customDnsUrl = prefs.getString(KEY_CUSTOM_DNS, "https://1.1.1.1/dns-query") ?: "https://1.1.1.1/dns-query",
             enableLanShare = prefs.getBoolean(KEY_LAN_SHARE, false),
             lanProxyPort = prefs.getInt(KEY_LAN_PORT, 10809),
             multiHopEnabled = prefs.getBoolean(KEY_MULTI_HOP, false),
             chainRelayConfigId = prefs.getString(KEY_CHAIN_RELAY_ID, "") ?: "",
             pinnedConfigIds = prefs.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
-            autoSyncHours = prefs.getInt(KEY_AUTO_SYNC_HOURS, 0)
+            autoSyncHours = prefs.getInt(KEY_AUTO_SYNC_HOURS, 0),
+            activePresetId = prefs.getString(KEY_ACTIVE_PRESET, ConnectionPreset.SAFE_MOBILE.id) ?: ConnectionPreset.SAFE_MOBILE.id
         )
     }
 
@@ -183,6 +252,7 @@ object VpnSettingsStore {
             .putString(KEY_CHAIN_RELAY_ID, next.chainRelayConfigId)
             .putStringSet(KEY_PINNED_IDS, next.pinnedConfigIds)
             .putInt(KEY_AUTO_SYNC_HOURS, next.autoSyncHours)
+            .putString(KEY_ACTIVE_PRESET, next.activePresetId)
             .apply()
     }
 }

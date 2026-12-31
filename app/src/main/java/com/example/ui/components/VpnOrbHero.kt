@@ -74,6 +74,7 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.TunnelHealthStatus
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.VpnTelemetry
@@ -102,10 +103,16 @@ fun VpnOrbHero(
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
     val state = telemetry.state
+    val health = telemetry.healthStatus
 
     val primaryColor by animateColorAsState(
         targetValue = when (state) {
-            VpnConnectionState.CONNECTED -> AppleGreen
+            VpnConnectionState.CONNECTED -> when (health) {
+                TunnelHealthStatus.VERIFIED -> AppleGreen
+                TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> AppleTeal
+                TunnelHealthStatus.DEGRADED -> AppleOrange
+                TunnelHealthStatus.NO_INTERNET -> AppleRed
+            }
             VpnConnectionState.CONNECTING -> AppleTeal
             VpnConnectionState.DISCONNECTING -> AppleOrange
             VpnConnectionState.ERROR -> AppleRed
@@ -117,7 +124,12 @@ fun VpnOrbHero(
 
     val secondaryColor by animateColorAsState(
         targetValue = when (state) {
-            VpnConnectionState.CONNECTED -> Color(0xFF00F5A0)
+            VpnConnectionState.CONNECTED -> when (health) {
+                TunnelHealthStatus.VERIFIED -> Color(0xFF00F5A0)
+                TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> Color(0xFF00D4FF)
+                TunnelHealthStatus.DEGRADED -> Color(0xFFFFB74D)
+                TunnelHealthStatus.NO_INTERNET -> Color(0xFFFF6B6B)
+            }
             VpnConnectionState.CONNECTING -> Color(0xFF00D4FF)
             VpnConnectionState.DISCONNECTING -> Color(0xFFFFB74D)
             VpnConnectionState.ERROR -> Color(0xFFFF6B6B)
@@ -583,8 +595,8 @@ fun VpnOrbHero(
                                             brush = Brush.sweepGradient(
                                                 colors = listOf(
                                                     Color.Transparent,
-                                                    AppleGreen.copy(alpha = 0.75f),
-                                                    AppleTeal,
+                                                    primaryColor.copy(alpha = 0.78f),
+                                                    secondaryColor,
                                                     Color.Transparent
                                                 ),
                                                 center = center
@@ -601,7 +613,7 @@ fun VpnOrbHero(
                                         .size(60.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFF07131D).copy(alpha = 0.90f))
-                                        .border(1.dp, AppleGreen.copy(alpha = 0.55f), CircleShape),
+                                        .border(1.dp, primaryColor.copy(alpha = 0.58f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -610,34 +622,45 @@ fun VpnOrbHero(
                                         textAlign = TextAlign.Center
                                     )
                                 }
-                                // Verified emerald shield badge pinned at bottom-right
+                                // Honest health shield badge pinned at bottom-right
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .size(22.dp)
                                         .clip(CircleShape)
-                                        .background(AppleGreen)
+                                        .background(primaryColor)
                                         .border(1.4.dp, Color(0xFF03080D), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.VerifiedUser,
-                                        contentDescription = "اتصال تاییدشده",
+                                        imageVector = if (health == TunnelHealthStatus.VERIFIED) Icons.Rounded.VerifiedUser else Icons.Rounded.Lock,
+                                        contentDescription = when (health) {
+                                            TunnelHealthStatus.VERIFIED -> "اتصال تاییدشده"
+                                            TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "در حال بررسی تونل"
+                                            TunnelHealthStatus.DEGRADED -> "اتصال ناپایدار"
+                                            TunnelHealthStatus.NO_INTERNET -> "بدون تبادل داده"
+                                        },
                                         tint = Color(0xFF02110B),
                                         modifier = Modifier.size(13.dp)
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
+                            val healthLabel = when (health) {
+                                TunnelHealthStatus.VERIFIED -> "VERIFIED"
+                                TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "CHECKING"
+                                TunnelHealthStatus.DEGRADED -> "DEGRADED"
+                                TunnelHealthStatus.NO_INTERNET -> "NO DATA"
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(AppleGreen.copy(alpha = 0.22f))
-                                    .border(0.6.dp, AppleGreen.copy(alpha = 0.65f), CircleShape)
+                                    .background(primaryColor.copy(alpha = 0.22f))
+                                    .border(0.6.dp, primaryColor.copy(alpha = 0.65f), CircleShape)
                                     .padding(horizontal = 9.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "$codeLabel • SECURED",
+                                    text = "$codeLabel • $healthLabel",
                                     color = Color.White,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Black,
@@ -703,7 +726,12 @@ fun VpnOrbHero(
         Spacer(modifier = Modifier.height(4.dp))
 
         val headline = when (state) {
-            VpnConnectionState.CONNECTED -> "تونل شما کاملاً رمزگذاری و محافظت‌شده است"
+            VpnConnectionState.CONNECTED -> when (health) {
+                TunnelHealthStatus.VERIFIED -> "عبور واقعی ترافیک تایید و رمزگذاری شد"
+                TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "در حال راستی‌آزمایی واقعی تونل..."
+                TunnelHealthStatus.DEGRADED -> "تونل متصل است اما کیفیت/سرعت ناپایدار است"
+                TunnelHealthStatus.NO_INTERNET -> "اتصال برقرار شد ولی داده‌ای عبور نمی‌کند — سرور را عوض کنید"
+            }
             VpnConnectionState.CONNECTING -> "در حال برقراری تونل امن sing-box..."
             VpnConnectionState.DISCONNECTING -> "در حال بستن امن تونل..."
             VpnConnectionState.ERROR -> "برقراری اتصال ناموفق بود"
@@ -713,7 +741,7 @@ fun VpnOrbHero(
         Text(
             text = headline,
             color = when (state) {
-                VpnConnectionState.CONNECTED -> AppleGreen
+                VpnConnectionState.CONNECTED -> primaryColor
                 VpnConnectionState.ERROR -> AppleRed
                 VpnConnectionState.CONNECTING -> AppleTeal
                 else -> AppleTextPrimary
@@ -733,13 +761,13 @@ fun VpnOrbHero(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(AppleGreen.copy(alpha = 0.16f))
-                        .border(0.7.dp, AppleGreen.copy(alpha = 0.50f), CircleShape)
+                        .background(primaryColor.copy(alpha = 0.16f))
+                        .border(0.7.dp, primaryColor.copy(alpha = 0.50f), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = VpnStateHolder.formatDuration(elapsedMs),
-                        color = AppleGreen,
+                        color = primaryColor,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Black,
                         fontFamily = FontFamily.Monospace

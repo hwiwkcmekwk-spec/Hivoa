@@ -36,13 +36,54 @@ enum class SourceFetchState {
     FAILED
 }
 
+data class SubscriptionMeta(
+    val sourceTitle: String = "",
+    val uploadBytes: Long = 0L,
+    val downloadBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val expireUnixSec: Long = 0L
+) {
+    val usedBytes: Long get() = (uploadBytes + downloadBytes).coerceAtLeast(0L)
+    val remainingBytes: Long get() = (totalBytes - usedBytes).coerceAtLeast(0L)
+    val usageRatio: Float
+        get() = if (totalBytes > 0L) (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val hasValidQuota: Boolean get() = totalBytes > 0L || expireUnixSec > 0L
+
+    companion object {
+        fun parseHeader(headerValue: String?, title: String = ""): SubscriptionMeta? {
+            if (headerValue.isNullOrBlank()) return null
+            var upload = 0L
+            var download = 0L
+            var total = 0L
+            var expire = 0L
+            headerValue.split(";").forEach { part ->
+                val kv = part.trim().split("=", limit = 2)
+                if (kv.size == 2) {
+                    val key = kv[0].trim().lowercase()
+                    val num = kv[1].trim().toLongOrNull() ?: 0L
+                    when (key) {
+                        "upload" -> upload = num.coerceAtLeast(0L)
+                        "download" -> download = num.coerceAtLeast(0L)
+                        "total" -> total = num.coerceAtLeast(0L)
+                        "expire" -> expire = num.coerceAtLeast(0L)
+                    }
+                }
+            }
+            return if (total > 0L || expire > 0L || upload > 0L || download > 0L) {
+                SubscriptionMeta(title, upload, download, total, expire)
+            } else null
+        }
+    }
+}
+
 data class SourceFetchResult(
     val sourceId: String,
     val sourceName: String,
     val state: SourceFetchState,
     val count: Int = 0,
     val usedMirror: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val meta: SubscriptionMeta? = null
 )
 
 data class AggregateFetchResult(
@@ -146,7 +187,7 @@ object ConfigRepository {
     suspend fun fetchFromUrl(url: String, maxNodes: Int = 250): List<ProxyConfig> =
         fetchFromUrlDetailed(url, maxNodes).first
 
-    suspend fun fetchFromUrlDetailed(url: String, maxNodes: Int = 250): Pair<List<ProxyConfig>, Boolean> =
+    suspend fun fetchFromUrlWithMeta(url: String, maxNodes: Int = 250): Triple<List<ProxyConfig>, Boolean, SubscriptionMeta?> =
         withContext(Dispatchers.IO) {
             val cleanUrl = url.trim()
             val candidateUrls = buildCandidateUrls(cleanUrl)
@@ -156,19 +197,24 @@ object ConfigRepository {
                 try {
                     val request = Request.Builder()
                         .url(candidate)
-                        .header("User-Agent", "v2rayNG/1.9.16 (Android 15; HivaConfig/2026)")
+                        .header("User-Agent", "v2rayNG/1.9.16 (Android 15; HivaConfig/2027)")
                         .header("Accept", "text/plain,*/*")
                         .header("Cache-Control", "no-cache")
                         .build()
 
                     httpClient.newCall(request).execute().use { response ->
                         if (response.isSuccessful) {
+                            val titleHeader = response.header("profile-title").orEmpty()
+                            val meta = SubscriptionMeta.parseHeader(
+                                response.header("subscription-userinfo"),
+                                title = titleHeader.removePrefix("base64:").take(40)
+                            )
                             val body = response.body?.string() ?: ""
                             if (body.isNotBlank()) {
                                 val parsed = ConfigParser.parseContent(body)
                                 if (parsed.isNotEmpty()) {
                                     val limited = if (parsed.size > maxNodes) parsed.take(maxNodes) else parsed
-                                    return@withContext Pair(limited, idx > 0)
+                                    return@withContext Triple(limited, idx > 0, meta)
                                 }
                             }
                         } else {
@@ -182,6 +228,11 @@ object ConfigRepository {
 
             throw lastException ?: Exception("خطا در برقراری ارتباط با منبع")
         }
+
+    suspend fun fetchFromUrlDetailed(url: String, maxNodes: Int = 250): Pair<List<ProxyConfig>, Boolean> {
+        val (nodes, usedMirror, _) = fetchFromUrlWithMeta(url, maxNodes)
+        return nodes to usedMirror
+    }
 
     /**
      * Concurrently fetches from ALL live sources so even if some GitHub feeds/mirrors are blocked,
@@ -199,14 +250,15 @@ object ConfigRepository {
                     semaphore.withPermit {
                         onSourceUpdate(SourceFetchResult(source.id, source.name, SourceFetchState.LOADING))
                         try {
-                            val (nodes, usedMirror) = fetchFromUrlDetailed(source.url, maxNodes = perSourceLimit)
+                            val (nodes, usedMirror, meta) = fetchFromUrlWithMeta(source.url, maxNodes = perSourceLimit)
                             val ok = SourceFetchResult(
                                 sourceId = source.id,
                                 sourceName = source.name,
                                 state = if (nodes.isNotEmpty()) SourceFetchState.SUCCESS else SourceFetchState.FAILED,
                                 count = nodes.size,
                                 usedMirror = usedMirror,
-                                error = if (nodes.isEmpty()) "خالی" else null
+                                error = if (nodes.isEmpty()) "خالی" else null,
+                                meta = meta
                             )
                             onSourceUpdate(ok)
                             nodes to ok

@@ -379,12 +379,12 @@ class ConfigHubViewModel : ViewModel() {
             )
             _statusMessage.value = "در حال دریافت کانفیگ‌ها از ${source.name}..."
             try {
-                val (fetched, usedMirror) = ConfigRepository.fetchFromUrlDetailed(source.url, maxNodes = 250)
+                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(source.url, maxNodes = 250)
                 if (fetched.isNotEmpty()) {
                     _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(fetched)
                     _sourceResults.value = _sourceResults.value + (
-                        source.id to SourceFetchResult(source.id, source.name, SourceFetchState.SUCCESS, fetched.size, usedMirror)
+                        source.id to SourceFetchResult(source.id, source.name, SourceFetchState.SUCCESS, fetched.size, usedMirror, meta = meta)
                     )
                     val mirrorNote = if (usedMirror) " (آینه ضدتحریم)" else ""
                     _statusMessage.value = if (added > 0) {
@@ -420,9 +420,23 @@ class ConfigHubViewModel : ViewModel() {
             _isExtracting.value = true
             _statusMessage.value = "در حال اتصال به لینک سفارشی..."
             try {
-                val (fetched, usedMirror) = ConfigRepository.fetchFromUrlDetailed(url, maxNodes = 400)
+                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(url, maxNodes = 400)
                 if (fetched.isNotEmpty()) {
+                    _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(fetched)
+                    if (meta != null) {
+                        _sourceResults.value = _sourceResults.value + (
+                            "last_custom_sub" to SourceFetchResult(
+                                sourceId = "last_custom_sub",
+                                sourceName = meta.sourceTitle.ifBlank { "سابسکریپشن اختصاصی" },
+                                state = SourceFetchState.SUCCESS,
+                                count = fetched.size,
+                                usedMirror = usedMirror,
+                                meta = meta
+                            )
+                        )
+                    }
+                    persistVaultState()
                     val mirrorNote = if (usedMirror) " (از آینه CDN)" else ""
                     _statusMessage.value = if (added > 0) {
                         "$added کانفیگ جدید$mirrorNote اضافه شد (مجموع: $total)"

@@ -58,7 +58,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -309,6 +313,124 @@ fun ExtractorScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+            }
+
+            // Section 0.5: Real HTTP subscription-userinfo Quota & Expiry Ring (only shown when real header exists)
+            val quotaEntry = sourceResults.values.firstOrNull { it.meta?.hasValidQuota == true }
+            val quotaMeta = quotaEntry?.meta
+            if (quotaMeta != null) {
+                item {
+                    val usedGb = quotaMeta.usedBytes / (1024.0 * 1024.0 * 1024.0)
+                    val totalGb = quotaMeta.totalBytes / (1024.0 * 1024.0 * 1024.0)
+                    val ratio = quotaMeta.usageRatio
+                    val ringColor = when {
+                        ratio >= 0.90f -> AppleRed
+                        ratio >= 0.72f -> AppleOrange
+                        else -> AppleTeal
+                    }
+                    val daysLeft = remember(quotaMeta.expireUnixSec) {
+                        if (quotaMeta.expireUnixSec <= 0L) null
+                        else ((quotaMeta.expireUnixSec * 1000L - System.currentTimeMillis()) / 86_400_000L).coerceAtLeast(0L)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF050B13).copy(alpha = 0.95f))
+                            .border(0.8.dp, ringColor.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                            .testTag("extractor_sub_quota_card")
+                    ) {
+                        Canvas(modifier = Modifier.matchParentSize()) {
+                            drawHudCorners(
+                                color = ringColor.copy(alpha = 0.65f),
+                                cornerLength = 10.dp,
+                                strokeWidth = 1.4.dp
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(62.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val strokeW = 6.dp.toPx()
+                                    val pad = strokeW / 2f
+                                    drawArc(
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        startAngle = 0f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = Offset(pad, pad),
+                                        size = Size(size.width - strokeW, size.height - strokeW),
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                    )
+                                    val sweep = if (quotaMeta.totalBytes > 0L) (360f * ratio).coerceIn(8f, 360f) else 360f
+                                    drawArc(
+                                        color = ringColor,
+                                        startAngle = -90f,
+                                        sweepAngle = sweep,
+                                        useCenter = false,
+                                        topLeft = Offset(pad, pad),
+                                        size = Size(size.width - strokeW, size.height - strokeW),
+                                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                    )
+                                }
+                                Text(
+                                    text = if (quotaMeta.totalBytes > 0L) "${(ratio * 100).toInt()}%" else "∞",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "SUBSCRIPTION // QUOTA",
+                                    color = ringColor,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 0.7.sp
+                                )
+                                Text(
+                                    text = quotaMeta.sourceTitle.ifBlank { quotaEntry.sourceName },
+                                    color = AppleTextPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (quotaMeta.totalBytes > 0L) {
+                                            append("مصرف: %.2f / %.2f GB".format(usedGb, totalGb))
+                                        } else {
+                                            append("مصرف: %.2f GB".format(usedGb))
+                                        }
+                                        if (daysLeft != null) {
+                                            append(" • ")
+                                            append(if (daysLeft == 0L) "منقضی‌شده" else "$daysLeft روز باقیمانده")
+                                        }
+                                    },
+                                    color = AppleTextSecondary,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

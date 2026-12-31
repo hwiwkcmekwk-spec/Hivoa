@@ -8,6 +8,9 @@ enum class ProtocolType(val label: String, val badgeColorHex: Long) {
     HYSTERIA2("Hy2", 0xFFFB7185),
     TUIC("TUIC", 0xFFA78BFA),
     ANYTLS("AnyTLS", 0xFF22D3EE),
+    WIREGUARD("WG", 0xFF10B981),
+    SOCKS("SOCKS", 0xFFF59E0B),
+    SSH("SSH", 0xFF818CF8),
     OTHER("Proxy", 0xFF94A3B8)
 }
 

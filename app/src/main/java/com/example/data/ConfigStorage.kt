@@ -178,16 +178,25 @@ object ConfigStorage {
                 val resultsObj = JSONObject()
                 for ((k, v) in state.sourceResults) {
                     if (v.state == SourceFetchState.LOADING) continue
-                    resultsObj.put(
-                        k,
-                        JSONObject()
-                            .put("sourceId", v.sourceId)
-                            .put("sourceName", v.sourceName)
-                            .put("state", v.state.name)
-                            .put("count", v.count)
-                            .put("usedMirror", v.usedMirror)
-                            .put("error", v.error ?: "")
-                    )
+                    val itemObj = JSONObject()
+                        .put("sourceId", v.sourceId)
+                        .put("sourceName", v.sourceName)
+                        .put("state", v.state.name)
+                        .put("count", v.count)
+                        .put("usedMirror", v.usedMirror)
+                        .put("error", v.error ?: "")
+                    v.meta?.let { m ->
+                        itemObj.put(
+                            "meta",
+                            JSONObject()
+                                .put("sourceTitle", m.sourceTitle)
+                                .put("uploadBytes", m.uploadBytes)
+                                .put("downloadBytes", m.downloadBytes)
+                                .put("totalBytes", m.totalBytes)
+                                .put("expireUnixSec", m.expireUnixSec)
+                        )
+                    }
+                    resultsObj.put(k, itemObj)
                 }
                 val root = JSONObject()
                     .put("lastSyncAtMs", state.lastSyncAtMs)
@@ -231,13 +240,24 @@ object ConfigStorage {
                     val o = obj.optJSONObject(k) ?: continue
                     val st = runCatching { SourceFetchState.valueOf(o.optString("state", "IDLE")) }
                         .getOrDefault(SourceFetchState.IDLE)
+                    val metaObj = o.optJSONObject("meta")
+                    val parsedMeta = metaObj?.let { m ->
+                        SubscriptionMeta(
+                            sourceTitle = m.optString("sourceTitle"),
+                            uploadBytes = m.optLong("uploadBytes", 0L),
+                            downloadBytes = m.optLong("downloadBytes", 0L),
+                            totalBytes = m.optLong("totalBytes", 0L),
+                            expireUnixSec = m.optLong("expireUnixSec", 0L)
+                        )
+                    }
                     resultMap[k] = SourceFetchResult(
                         sourceId = o.optString("sourceId", k),
                         sourceName = o.optString("sourceName"),
                         state = st,
                         count = o.optInt("count", 0),
                         usedMirror = o.optBoolean("usedMirror", false),
-                        error = o.optString("error").takeIf { it.isNotBlank() }
+                        error = o.optString("error").takeIf { it.isNotBlank() },
+                        meta = parsedMeta
                     )
                 }
             }

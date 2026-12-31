@@ -124,8 +124,10 @@ object SingBoxConfigBuilder {
         val tags = mutableListOf<String>()
 
         for (cfg in candidates) {
-            if (built.size >= 12) break
+            if (built.size >= 20) break
             if (relayOutbound != null && cfg.id == chainRelayConfig?.id) continue
+            // Proactively skip XHTTP/SplitHTTP nodes so they never poison the auto-failover group
+            if (cfg.network.equals("xhttp", ignoreCase = true) || cfg.network.equals("splithttp", ignoreCase = true)) continue
             val tag = "node_${built.size + 1}"
             val out = try {
                 buildOutbound(cfg, tag, settings)
@@ -295,10 +297,10 @@ object SingBoxConfigBuilder {
                     .put("type", "urltest")
                     .put("tag", OUTBOUND_AUTO_TAG)
                     .put("outbounds", tagsArr)
-                    .put("url", "https://www.gstatic.com/generate_204")
-                    .put("interval", "3m")
-                    .put("tolerance", 50)
-                    .put("interrupt_exist_connections", false)
+                    .put("url", "https://cp.cloudflare.com/generate_204")
+                    .put("interval", "60s")
+                    .put("tolerance", 80)
+                    .put("interrupt_exist_connections", true)
             )
         }
         proxyOutbounds.forEach { outbounds.put(it) }
@@ -384,6 +386,9 @@ object SingBoxConfigBuilder {
             ProtocolType.HYSTERIA2 -> buildHysteria2Outbound(config, tag)
             ProtocolType.TUIC -> buildTuicOutbound(config, tag)
             ProtocolType.ANYTLS -> buildAnyTlsOutbound(config, tag, settings)
+            ProtocolType.WIREGUARD -> buildWireGuardOutbound(config, tag)
+            ProtocolType.SOCKS -> buildSocksOutbound(config, tag)
+            ProtocolType.SSH -> buildSshOutbound(config, tag)
             ProtocolType.OTHER -> throw IllegalArgumentException("این پروتکل پشتیبانی نمی‌شود.")
         }
     }
@@ -642,6 +647,20 @@ object SingBoxConfigBuilder {
             .put("server_port", config.port)
             .put("password", password)
 
+        // Native Hysteria2 port-hopping support (e.g. mport=20000-40000) to evade UDP port blocking
+        val mport = params["mport"].orEmpty().trim()
+        if (mport.isNotBlank()) {
+            val portsArr = JSONArray()
+            mport.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { range ->
+                val normalized = range.replace("-", ":")
+                portsArr.put(if (normalized.contains(":")) normalized else "$normalized:$normalized")
+            }
+            if (portsArr.length() > 0) {
+                out.put("server_ports", portsArr)
+                out.put("hop_interval", "30s")
+            }
+        }
+
         val upMbps = params["upmbps"]?.toIntOrNull()
         val downMbps = params["downmbps"]?.toIntOrNull()
         if (upMbps != null && upMbps > 0) out.put("up_mbps", upMbps)
@@ -724,6 +743,72 @@ object SingBoxConfigBuilder {
                 settings = settings
             )
         )
+        return out
+    }
+
+    private fun buildWireGuardOutbound(config: ProxyConfig, tag: String): JSONObject {
+        val params = extractQueryParams(config.rawUri)
+        val privateKey = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
+        val peerPublicKey = params["publickey"].orEmpty().ifBlank { params["pbk"].orEmpty() }.ifBlank { config.sni }.trim()
+        if (privateKey.isBlank() || peerPublicKey.isBlank()) {
+            throw IllegalArgumentException("کلید خصوصی یا عمومی WireGuard ناقص است.")
+        }
+        val rawAddr = params["address"].orEmpty().ifBlank { config.path }.ifBlank { "172.16.0.2/32" }
+        val localAddresses = JSONArray()
+        rawAddr.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { addr ->
+            localAddresses.put(if (addr.contains("/")) addr else if (addr.contains(":")) "$addr/128" else "$addr/32")
+        }
+        val out = JSONObject()
+            .put("type", "wireguard")
+            .put("tag", tag)
+            .put("server", config.server.trim())
+            .put("server_port", config.port)
+            .put("local_address", localAddresses)
+            .put("private_key", privateKey)
+            .put("peer_public_key", peerPublicKey)
+            .put("mtu", params["mtu"]?.toIntOrNull()?.coerceIn(1280, 1420) ?: 1280)
+
+        val psk = params["presharedkey"].orEmpty().ifBlank { params["psk"].orEmpty() }.trim()
+        if (psk.isNotBlank()) out.put("pre_shared_key", psk)
+
+        val reservedStr = params["reserved"].orEmpty().ifBlank { config.hostHeader }.trim()
+        if (reservedStr.isNotBlank()) {
+            val nums = reservedStr.split(",").mapNotNull { it.trim().toIntOrNull() }
+            if (nums.size == 3) {
+                out.put("reserved", JSONArray().apply { nums.forEach { put(it) } })
+            }
+        }
+        return out
+    }
+
+    private fun buildSocksOutbound(config: ProxyConfig, tag: String): JSONObject {
+        val userInfo = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
+        val out = JSONObject()
+            .put("type", "socks")
+            .put("tag", tag)
+            .put("server", config.server.trim())
+            .put("server_port", config.port)
+            .put("version", "5")
+        if (userInfo.contains(":")) {
+            val user = userInfo.substringBefore(":").trim()
+            val pass = userInfo.substringAfter(":").trim()
+            if (user.isNotBlank()) out.put("username", user)
+            if (pass.isNotBlank()) out.put("password", pass)
+        }
+        return out
+    }
+
+    private fun buildSshOutbound(config: ProxyConfig, tag: String): JSONObject {
+        val userInfo = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
+        val user = userInfo.substringBefore(":").trim().ifBlank { "root" }
+        val pass = userInfo.substringAfter(":", "").trim()
+        val out = JSONObject()
+            .put("type", "ssh")
+            .put("tag", tag)
+            .put("server", config.server.trim())
+            .put("server_port", config.port)
+            .put("user", user)
+        if (pass.isNotBlank()) out.put("password", pass)
         return out
     }
 

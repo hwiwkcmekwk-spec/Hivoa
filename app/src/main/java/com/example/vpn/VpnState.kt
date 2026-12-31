@@ -15,7 +15,16 @@ enum class VpnConnectionState {
     ERROR
 }
 
+enum class TunnelHealthStatus {
+    IDLE,
+    VERIFYING,
+    VERIFIED,
+    DEGRADED,
+    NO_INTERNET
+}
+
 private const val MAX_WAVE_SAMPLES = 30
+private const val MAX_RTT_SAMPLES = 12
 
 data class VpnTelemetry(
     val state: VpnConnectionState = VpnConnectionState.DISCONNECTED,
@@ -46,6 +55,13 @@ data class VpnTelemetry(
     val exitCity: String = "",
     val exitIsp: String = "",
     val exitFlagVerified: Boolean = false,
+    val healthStatus: TunnelHealthStatus = TunnelHealthStatus.IDLE,
+    val probesSent: Int = 0,
+    val probesFailed: Int = 0,
+    val packetLossPercent: Int = 0,
+    val jitterMs: Long = 0L,
+    val stabilityScore: Int = 0,
+    val rttSamples: List<Long> = emptyList(),
     val downlinkHistory: List<Long> = emptyList(),
     val uplinkHistory: List<Long> = emptyList(),
     val errorMessage: String? = null
@@ -115,7 +131,62 @@ object VpnStateHolder {
                 state = VpnConnectionState.CONNECTED,
                 activeEngineLabel = engineLabel ?: current.activeEngineLabel,
                 connectedSinceMs = if (current.connectedSinceMs > 0L) current.connectedSinceMs else System.currentTimeMillis(),
+                healthStatus = if (current.healthStatus == TunnelHealthStatus.IDLE) TunnelHealthStatus.VERIFYING else current.healthStatus,
                 errorMessage = null
+            )
+        }
+    }
+
+    fun setHealthVerifying() {
+        _telemetry.update { current ->
+            if (current.state != VpnConnectionState.CONNECTED) return@update current
+            current.copy(healthStatus = TunnelHealthStatus.VERIFYING, isTestingTunnel = true)
+        }
+    }
+
+    fun recordProbeResult(latencyMs: Long, succeeded: Boolean) {
+        _telemetry.update { current ->
+            if (current.state != VpnConnectionState.CONNECTED) return@update current
+            val sent = current.probesSent + 1
+            val failed = current.probesFailed + if (succeeded) 0 else 1
+            val lossPct = ((failed * 100f) / sent.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+            val nextRtts = if (succeeded && latencyMs > 0L) {
+                (current.rttSamples + latencyMs).takeLast(MAX_RTT_SAMPLES)
+            } else {
+                current.rttSamples
+            }
+            val jitter = if (nextRtts.size >= 2) {
+                var sumDelta = 0L
+                for (i in 1 until nextRtts.size) {
+                    sumDelta += kotlin.math.abs(nextRtts[i] - nextRtts[i - 1])
+                }
+                sumDelta / (nextRtts.size - 1)
+            } else 0L
+            val avgRtt = if (nextRtts.isNotEmpty()) nextRtts.average().toLong() else latencyMs
+            val stability = if (!succeeded && nextRtts.isEmpty()) {
+                0
+            } else {
+                val rttPenalty = ((avgRtt - 120L).coerceAtLeast(0L) / 25L).toInt().coerceAtMost(35)
+                val jitterPenalty = (jitter / 15L).toInt().coerceAtMost(20)
+                val lossPenalty = (lossPct * 0.7f).toInt().coerceAtMost(60)
+                (100 - rttPenalty - jitterPenalty - lossPenalty).coerceIn(5, 100)
+            }
+            val status = when {
+                succeeded && latencyMs in 1..1500 -> TunnelHealthStatus.VERIFIED
+                succeeded -> TunnelHealthStatus.DEGRADED
+                nextRtts.isNotEmpty() -> TunnelHealthStatus.DEGRADED
+                else -> TunnelHealthStatus.NO_INTERNET
+            }
+            current.copy(
+                tunnelLatencyMs = if (succeeded && latencyMs > 0L) latencyMs else current.tunnelLatencyMs,
+                isTestingTunnel = false,
+                healthStatus = status,
+                probesSent = sent,
+                probesFailed = failed,
+                packetLossPercent = lossPct,
+                jitterMs = jitter,
+                stabilityScore = stability,
+                rttSamples = nextRtts
             )
         }
     }

@@ -69,8 +69,10 @@ import com.example.ui.components.ActiveExitCountryBanner
 import com.example.ui.components.BreathingStatusDot
 import com.example.ui.components.LiveTrafficWaveChart
 import com.example.ui.components.MatrixGlyphRainBackdrop
+import com.example.ui.components.TunnelHealthMatrixCard
 import com.example.ui.components.TunnelPipelineStrip
 import com.example.ui.components.VpnOrbHero
+import com.example.ui.components.WorldExitArcMapCard
 import com.example.ui.components.drawHudCorners
 import com.example.ui.components.gyroMetallicSheen
 import com.example.ui.components.liquidSpringScale
@@ -82,9 +84,11 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.ConnectionPreset
 import com.example.vpn.DnsMode
 import com.example.vpn.RoutingMode
 import com.example.vpn.TunStackMode
+import com.example.vpn.TunnelHealthStatus
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnSettings
 
@@ -116,6 +120,8 @@ fun VpnHomeScreen(
     onToggleDns: () -> Unit,
     onToggleRouting: () -> Unit,
     onToggleFragment: () -> Unit,
+    onSelectPreset: (ConnectionPreset) -> Unit = {},
+    onAutoSwitchNext: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val paletteColors = HivaTheme.colors
@@ -125,7 +131,12 @@ fun VpnHomeScreen(
 
     val statusColor by animateColorAsState(
         targetValue = when (state) {
-            VpnConnectionState.CONNECTED -> AppleGreen
+            VpnConnectionState.CONNECTED -> when (telemetry.healthStatus) {
+                TunnelHealthStatus.VERIFIED -> AppleGreen
+                TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> AppleTeal
+                TunnelHealthStatus.DEGRADED -> AppleOrange
+                TunnelHealthStatus.NO_INTERNET -> AppleRed
+            }
             VpnConnectionState.CONNECTING -> AppleTeal
             VpnConnectionState.ERROR -> AppleRed
             VpnConnectionState.DISCONNECTING -> AppleOrange
@@ -205,7 +216,12 @@ fun VpnHomeScreen(
                                 BreathingStatusDot(color = statusColor, size = 5.dp)
                                 Text(
                                     text = when (state) {
-                                        VpnConnectionState.CONNECTED -> "SHIELD // ACTIVE"
+                                        VpnConnectionState.CONNECTED -> when (telemetry.healthStatus) {
+                                            TunnelHealthStatus.VERIFIED -> "SHIELD // VERIFIED"
+                                            TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "SHIELD // CHECKING"
+                                            TunnelHealthStatus.DEGRADED -> "SHIELD // DEGRADED"
+                                            TunnelHealthStatus.NO_INTERNET -> "SHIELD // NO DATA"
+                                        }
                                         VpnConnectionState.CONNECTING -> "TUNNEL // SYNC"
                                         VpnConnectionState.DISCONNECTING -> "TUNNEL // CLOSE"
                                         VpnConnectionState.ERROR -> "SHIELD // FAULT"
@@ -338,17 +354,28 @@ fun VpnHomeScreen(
                 onPowerClick = onPowerClick
             )
 
-            // 2.5 Active Connected Exit Country Flag Identity Banner
+            // 2.5 Active Connected Exit Country Flag, Honest Health Matrix & Geodesic World Arc Map
             AnimatedVisibility(
                 visible = isConnected,
                 enter = fadeIn(tween(320)) + expandVertically(),
                 exit = fadeOut(tween(200)) + shrinkVertically()
             ) {
-                ActiveExitCountryBanner(
-                    telemetry = telemetry,
-                    myIpInfo = myIpInfo,
-                    onRefreshIp = onRefreshIp
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActiveExitCountryBanner(
+                        telemetry = telemetry,
+                        myIpInfo = myIpInfo,
+                        onRefreshIp = onRefreshIp
+                    )
+                    TunnelHealthMatrixCard(
+                        telemetry = telemetry,
+                        onReprobe = onTestTunnelPing,
+                        onAutoSwitchNext = onAutoSwitchNext
+                    )
+                    WorldExitArcMapCard(
+                        telemetry = telemetry,
+                        myIpInfo = myIpInfo
+                    )
+                }
             }
 
             // 3. Live 4-Node Encrypted Tunnel Pipeline Schematic
@@ -472,7 +499,7 @@ fun VpnHomeScreen(
                     )
                     .border(
                         width = 0.8.dp,
-                        color = if (isConnected) AppleGreen.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
+                        color = if (isConnected) statusColor.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
                         shape = RoundedCornerShape(22.dp)
                     )
                     .clickable(
@@ -580,6 +607,67 @@ fun VpnHomeScreen(
                 telemetry = telemetry,
                 onTestTunnelPing = onTestTunnelPing
             )
+
+            // 7.5 1-Tap Carrier & Use-Case Preset Profiles Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ConnectionPreset.entries.forEach { preset ->
+                    val isSelected = settings.activePresetId == preset.id
+                    val presetAccent = when (preset) {
+                        ConnectionPreset.SAFE_MOBILE -> AppleGreen
+                        ConnectionPreset.TURBO_SPEED -> AppleTeal
+                        ConnectionPreset.STEALTH_DPI -> AppleOrange
+                        ConnectionPreset.GAMING -> Color(0xFF9C7CFF)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) presetAccent.copy(alpha = 0.18f) else Color(0xFF060B12).copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(
+                                width = if (isSelected) 1.dp else 0.7.dp,
+                                color = if (isSelected) presetAccent.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .clickable {
+                                haptics.tap()
+                                onSelectPreset(preset)
+                            }
+                            .testTag("preset_${preset.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = preset.badge,
+                                color = if (isSelected) Color.White else presetAccent,
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Black,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) presetAccent else presetAccent.copy(alpha = 0.16f))
+                                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                text = preset.label,
+                                color = if (isSelected) Color.White else AppleTextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
 
             // 8. Quick Turbo Engine Pills Strip
             Row(

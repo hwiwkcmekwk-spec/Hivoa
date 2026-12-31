@@ -16,7 +16,7 @@ object ConfigParser {
 
     // Matches any URI starting with supported proxy schemes regardless of surrounding text
     private val PROXY_URI_REGEX = Regex(
-        """(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|anytls)://[^\s\r\n"'<>\u200B\u200C\u200D\uFEFF]+"""
+        """(?i)(vless|vmess|trojan|ss|hysteria2|hy2|tuic|anytls|wireguard|wg|awg|socks5|socks|ssh)://[^\s\r\n"'<>\u200B\u200C\u200D\uFEFF]+"""
     )
 
     /**
@@ -208,7 +208,90 @@ object ConfigParser {
             trimmed.startsWith("hysteria2://", ignoreCase = true) || trimmed.startsWith("hy2://", ignoreCase = true) -> parseHysteria2(trimmed)
             trimmed.startsWith("tuic://", ignoreCase = true) -> parseTuic(trimmed)
             trimmed.startsWith("anytls://", ignoreCase = true) -> parseAnyTls(trimmed)
+            trimmed.startsWith("wireguard://", ignoreCase = true) ||
+                trimmed.startsWith("wg://", ignoreCase = true) ||
+                trimmed.startsWith("awg://", ignoreCase = true) -> parseWireGuard(trimmed)
+            trimmed.startsWith("socks5://", ignoreCase = true) ||
+                trimmed.startsWith("socks://", ignoreCase = true) -> parseSocks(trimmed)
+            trimmed.startsWith("ssh://", ignoreCase = true) -> parseSsh(trimmed)
             else -> null
+        }
+    }
+
+    private fun parseWireGuard(rawUri: String): ProxyConfig? {
+        return try {
+            val scheme = rawUri.substringBefore("://").lowercase()
+            val (userInfo, host, port, queryMap, remark) = parseCustomUri(rawUri, scheme, 51820) ?: return null
+            if (host.isBlank() || port !in 1..65535) return null
+            val (finalCode, finalName, finalFlag) = inferGeo(remark, host, "", "")
+            ProxyConfig(
+                id = UUID.randomUUID().toString(),
+                name = remark.ifBlank { "WG-$host:$port" },
+                protocol = ProtocolType.WIREGUARD,
+                server = host,
+                port = port,
+                rawUri = rawUri,
+                uuidOrPassword = userInfo,
+                security = if (scheme == "awg") "amneziawg" else "noise",
+                network = "udp",
+                path = queryMap["address"].orEmpty(),
+                sni = queryMap["publickey"].orEmpty().ifBlank { queryMap["pbk"].orEmpty() },
+                hostHeader = queryMap["reserved"].orEmpty(),
+                countryCode = finalCode,
+                countryName = finalName,
+                flagEmoji = finalFlag
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseSocks(rawUri: String): ProxyConfig? {
+        return try {
+            val scheme = rawUri.substringBefore("://").lowercase()
+            val (userInfo, host, port, _, remark) = parseCustomUri(rawUri, scheme, 1080) ?: return null
+            if (host.isBlank() || port !in 1..65535) return null
+            val (finalCode, finalName, finalFlag) = inferGeo(remark, host, "", "")
+            ProxyConfig(
+                id = UUID.randomUUID().toString(),
+                name = remark.ifBlank { "SOCKS-$host:$port" },
+                protocol = ProtocolType.SOCKS,
+                server = host,
+                port = port,
+                rawUri = rawUri,
+                uuidOrPassword = userInfo,
+                security = "none",
+                network = "tcp",
+                countryCode = finalCode,
+                countryName = finalName,
+                flagEmoji = finalFlag
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseSsh(rawUri: String): ProxyConfig? {
+        return try {
+            val (userInfo, host, port, _, remark) = parseCustomUri(rawUri, "ssh", 22) ?: return null
+            if (host.isBlank() || port !in 1..65535) return null
+            val (finalCode, finalName, finalFlag) = inferGeo(remark, host, "", "")
+            ProxyConfig(
+                id = UUID.randomUUID().toString(),
+                name = remark.ifBlank { "SSH-$host:$port" },
+                protocol = ProtocolType.SSH,
+                server = host,
+                port = port,
+                rawUri = rawUri,
+                uuidOrPassword = userInfo,
+                security = "ssh",
+                network = "tcp",
+                countryCode = finalCode,
+                countryName = finalName,
+                flagEmoji = finalFlag
+            )
+        } catch (_: Exception) {
+            null
         }
     }
 

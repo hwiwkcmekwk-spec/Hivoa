@@ -93,6 +93,7 @@ import com.example.ui.screens.VpnHomeScreen
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.ConnectionPreset
 import com.example.vpn.DnsMode
 import com.example.vpn.HivaVpnService
 import com.example.vpn.RoutingMode
@@ -555,6 +556,30 @@ fun MainAppContent(
                             },
                             onToggleFragment = {
                                 VpnSettingsStore.update(context) { it.copy(enableTlsFragment = !it.enableTlsFragment) }
+                            },
+                            onSelectPreset = { preset: ConnectionPreset ->
+                                VpnSettingsStore.update(context) { it.applyPreset(preset) }
+                                uiScope.launch {
+                                    snackbarHostState.showSnackbar("حالت «${preset.label}» فعال شد")
+                                }
+                            },
+                            onAutoSwitchNext = {
+                                val currentId = vpnTelemetry.activeConfigId
+                                val candidates = configs.filter { it.id != currentId }
+                                val nextNode = candidates
+                                    .filter { it.isAlive && it.pingMs > 0 }
+                                    .minByOrNull { it.pingMs }
+                                    ?: candidates.firstOrNull()
+                                if (nextNode != null) {
+                                    selectedVpnConfigId = nextNode.id
+                                    VpnSettingsStore.update(context) { it.copy(autoBestMode = false) }
+                                    requestVpnConnect(nextNode)
+                                    uiScope.launch {
+                                        snackbarHostState.showSnackbar("در حال تعویض به: ${nextNode.displayTitle}")
+                                    }
+                                } else {
+                                    requestSmartConnect()
+                                }
                             }
                         )
                         AppTab.CONFIGS -> ConfigsScreen(
