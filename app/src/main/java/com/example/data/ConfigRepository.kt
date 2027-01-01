@@ -149,6 +149,27 @@ object ConfigRepository {
             description = "بروزرسانی ساعتی با تست واقعی ترافیک و عبور از فیلتر",
             url = "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt",
             badge = "1H"
+        ),
+        ConfigSource(
+            id = "radikal_top100",
+            name = "0xRadikal Top 100 Fastest",
+            description = "صد سرور با کمترین پینگ واقعی و تست‌شده هر ۱۵ دقیقه",
+            url = "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
+            badge = "TOP100"
+        ),
+        ConfigSource(
+            id = "matinghanbari_hy2",
+            name = "MatinGhanbari Hysteria2",
+            description = "کانفیگ‌های فوق‌سریع Hysteria2 مبتنی بر QUIC/UDP برای موبایل",
+            url = "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/hysteria2.txt",
+            badge = "HY2"
+        ),
+        ConfigSource(
+            id = "mahdyar_v2all_real",
+            name = "v2all Real Handshake",
+            description = "تجمیع Barry-Far، 0xRadikal و MatinGhanbari با تست هندشیک واقعی",
+            url = "https://raw.githubusercontent.com/mahdyaralipor/v2all/main/real_sub.txt",
+            badge = "REAL"
         )
     )
 

@@ -237,7 +237,7 @@ fun CyberPowerToolsSheetOverlay(
                                 }
                                 Column {
                                     Text(
-                                        text = "ابزارهای پیشرفته v6.0",
+                                        text = "ابزارهای پیشرفته v7.0",
                                         color = AppleTextPrimary,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold

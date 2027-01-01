@@ -180,7 +180,7 @@ fun VpnSettingsSheetOverlay(
                                 }
                                 Column {
                                     Text(
-                                        text = "تنظیمات هسته توربو v6.0",
+                                        text = "تنظیمات هسته توربو v7.0",
                                         color = AppleTextPrimary,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold

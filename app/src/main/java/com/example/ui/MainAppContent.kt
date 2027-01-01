@@ -235,7 +235,7 @@ fun MainAppContent(
         val candidates = buildAutoCandidates()
         if (candidates.isEmpty()) {
             uiScope.launch {
-                snackbarHostState.showSnackbar("در حال دریافت کانفیگ‌های تازه از ۸ منبع...")
+                snackbarHostState.showSnackbar("در حال دریافت کانفیگ‌های تازه از ۱۱ منبع...")
             }
             viewModel.extractAllSourcesSmart()
             return

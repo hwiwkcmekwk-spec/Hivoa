@@ -318,7 +318,7 @@ fun VpnHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "ابزارهای پیشرفته v6.0",
+                                contentDescription = "ابزارهای پیشرفته v7.0",
                                 tint = AppleTeal,
                                 modifier = Modifier.size(19.dp)
                             )

@@ -72,17 +72,17 @@ val DNS_PRESETS: List<DnsPreset> = listOf(
 
 data class VpnSettings(
     val autoBestMode: Boolean = true,
-    val stackMode: TunStackMode = TunStackMode.GVISOR,
-    val dnsMode: DnsMode = DnsMode.DOH,
+    val stackMode: TunStackMode = TunStackMode.MIXED,
+    val dnsMode: DnsMode = DnsMode.FAKE_IP,
     val routingMode: RoutingMode = RoutingMode.SMART_BYPASS,
-    val mtu: Int = 1380,
+    val mtu: Int = 1400,
     val tcpFastOpen: Boolean = false,
     val enableMultiplex: Boolean = false,
     val enableTlsFragment: Boolean = false,
     val utlsFingerprint: String = "chrome",
     val enableIpv6: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
-    // v6.0 Flagship Power Options
+    // v7.0 Karing/Hiddify-Inspired Power Options
     val enableEch: Boolean = false,
     val echQueryDomain: String = "cloudflare-ech.com",
     val enableAdBlock: Boolean = false,
@@ -93,12 +93,12 @@ data class VpnSettings(
     val chainRelayConfigId: String = "",
     val pinnedConfigIds: Set<String> = emptySet(),
     val autoSyncHours: Int = 0,
-    val activePresetId: String = ConnectionPreset.SAFE_MOBILE.id
+    val activePresetId: String = ConnectionPreset.TURBO_SPEED.id
 ) {
     fun applyPreset(preset: ConnectionPreset): VpnSettings = when (preset) {
         ConnectionPreset.SAFE_MOBILE -> copy(
             stackMode = TunStackMode.GVISOR,
-            dnsMode = DnsMode.DOH,
+            dnsMode = DnsMode.FAKE_IP,
             routingMode = RoutingMode.SMART_BYPASS,
             mtu = 1380,
             tcpFastOpen = false,
@@ -113,18 +113,18 @@ data class VpnSettings(
             stackMode = TunStackMode.MIXED,
             dnsMode = DnsMode.FAKE_IP,
             routingMode = RoutingMode.SMART_BYPASS,
-            mtu = 1420,
+            mtu = 1400,
             tcpFastOpen = false,
             enableMultiplex = false,
             enableTlsFragment = false,
             enableEch = false,
-            enableAdBlock = true,
+            enableAdBlock = false,
             utlsFingerprint = "chrome",
             activePresetId = preset.id
         )
         ConnectionPreset.STEALTH_DPI -> copy(
             stackMode = TunStackMode.MIXED,
-            dnsMode = DnsMode.DOH,
+            dnsMode = DnsMode.FAKE_IP,
             routingMode = RoutingMode.SMART_BYPASS,
             mtu = 1280,
             tcpFastOpen = false,
@@ -144,7 +144,7 @@ data class VpnSettings(
             enableMultiplex = false,
             enableTlsFragment = false,
             enableEch = false,
-            enableAdBlock = true,
+            enableAdBlock = false,
             utlsFingerprint = "chrome",
             activePresetId = preset.id
         )
@@ -167,8 +167,9 @@ data class VpnSettings(
 }
 
 object VpnSettingsStore {
-    private const val LEGACY_PREFS_NAME = "hiva_vpn_settings_v3"
-    private const val PREFS_NAME = "hiva_vpn_settings_v6"
+    private const val LEGACY_PREFS_NAME = "hiva_vpn_settings_v6"
+    private const val FALLBACK_LEGACY_PREFS_NAME = "hiva_vpn_settings_v3"
+    private const val PREFS_NAME = "hiva_vpn_settings_v7"
     private const val KEY_AUTO_BEST = "auto_best_mode"
     private const val KEY_STACK = "stack_mode"
     private const val KEY_DNS = "dns_mode"
@@ -204,17 +205,15 @@ object VpnSettingsStore {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_STACK)) {
-            // One-time clean migration from v3/v5: preserve harmless user lists, reset broken carrier flags
+            // One-time clean migration to Karing/Hiddify-proven MIXED + FakeIP + MTU 1400 defaults
             val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
-            val migratedExcluded = legacy.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet()
-            val migratedPinned = legacy.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet()
-            val migratedAutoBest = legacy.getBoolean(KEY_AUTO_BEST, true)
-            val migratedSync = legacy.getInt(KEY_AUTO_SYNC_HOURS, 0)
+            val fallbackLegacy = appCtx.getSharedPreferences(FALLBACK_LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            val src = if (legacy.contains(KEY_STACK)) legacy else fallbackLegacy
             val clean = VpnSettings(
-                autoBestMode = migratedAutoBest,
-                excludedPackages = migratedExcluded,
-                pinnedConfigIds = migratedPinned,
-                autoSyncHours = migratedSync
+                autoBestMode = src.getBoolean(KEY_AUTO_BEST, true),
+                excludedPackages = src.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet(),
+                pinnedConfigIds = src.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
+                autoSyncHours = src.getInt(KEY_AUTO_SYNC_HOURS, 0)
             )
             _settings.value = clean
             prefs.edit()
@@ -243,15 +242,15 @@ object VpnSettingsStore {
                 .apply()
             return
         }
-        val stackId = prefs.getString(KEY_STACK, TunStackMode.GVISOR.id)
-        val dnsId = prefs.getString(KEY_DNS, DnsMode.DOH.id)
+        val stackId = prefs.getString(KEY_STACK, TunStackMode.MIXED.id)
+        val dnsId = prefs.getString(KEY_DNS, DnsMode.FAKE_IP.id)
         val routeId = prefs.getString(KEY_ROUTING, RoutingMode.SMART_BYPASS.id)
         _settings.value = VpnSettings(
             autoBestMode = prefs.getBoolean(KEY_AUTO_BEST, true),
-            stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.GVISOR,
-            dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.DOH,
+            stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.MIXED,
+            dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.FAKE_IP,
             routingMode = RoutingMode.entries.firstOrNull { it.id == routeId } ?: RoutingMode.SMART_BYPASS,
-            mtu = prefs.getInt(KEY_MTU, 1380).coerceIn(1280, 1500),
+            mtu = prefs.getInt(KEY_MTU, 1400).coerceIn(1280, 1500),
             tcpFastOpen = prefs.getBoolean(KEY_TFO, false),
             enableMultiplex = prefs.getBoolean(KEY_MUX, false),
             enableTlsFragment = prefs.getBoolean(KEY_FRAGMENT, false),
@@ -268,7 +267,7 @@ object VpnSettingsStore {
             chainRelayConfigId = prefs.getString(KEY_CHAIN_RELAY_ID, "") ?: "",
             pinnedConfigIds = prefs.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
             autoSyncHours = prefs.getInt(KEY_AUTO_SYNC_HOURS, 0),
-            activePresetId = prefs.getString(KEY_ACTIVE_PRESET, ConnectionPreset.SAFE_MOBILE.id) ?: ConnectionPreset.SAFE_MOBILE.id
+            activePresetId = prefs.getString(KEY_ACTIVE_PRESET, ConnectionPreset.TURBO_SPEED.id) ?: ConnectionPreset.TURBO_SPEED.id
         )
     }
 

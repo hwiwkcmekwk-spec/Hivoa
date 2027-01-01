@@ -190,7 +190,7 @@ object SingBoxConfigBuilder {
     fun safeFallbackSettings(base: VpnSettings): VpnSettings {
         return base.copy(
             stackMode = TunStackMode.GVISOR,
-            dnsMode = DnsMode.DOH,
+            dnsMode = DnsMode.FAKE_IP,
             mtu = 1400,
             tcpFastOpen = false,
             enableMultiplex = false,
@@ -220,14 +220,14 @@ object SingBoxConfigBuilder {
                 .put("timestamp", true)
         )
 
-        // DNS Configuration: Custom DoH/DoT/DoQ + Android LocalDNSTransport OR FakeIP
+        // DNS Configuration: Karing/Hiddify-proven sing-box 1.12 pattern
+        // IMPORTANT: Do NOT set "detour": "direct" on type "local" (causes loopback/deadlock in sing-box 1.12!)
         val dnsServers = JSONArray()
             .put(buildCustomRemoteDnsServer(settings.customDnsUrl))
             .put(
                 JSONObject()
                     .put("tag", "local_dns")
                     .put("type", "local")
-                    .put("detour", OUTBOUND_DIRECT_TAG)
             )
 
         val dnsRules = JSONArray()
@@ -240,12 +240,14 @@ object SingBoxConfigBuilder {
         }
 
         val finalDnsTag = if (settings.dnsMode == DnsMode.FAKE_IP) {
-            dnsServers.put(
-                JSONObject()
-                    .put("tag", "fakeip_dns")
-                    .put("type", "fakeip")
-                    .put("inet4_range", "198.18.0.0/15")
-            )
+            val fakeIpObj = JSONObject()
+                .put("tag", "fakeip_dns")
+                .put("type", "fakeip")
+                .put("inet4_range", "198.18.0.0/15")
+            if (settings.enableIpv6) {
+                fakeIpObj.put("inet6_range", "fc00::/18")
+            }
+            dnsServers.put(fakeIpObj)
             dnsRules.put(
                 JSONObject()
                     .put("query_type", JSONArray().put("A").put("AAAA"))
@@ -378,6 +380,28 @@ object SingBoxConfigBuilder {
                     .put("outbound", OUTBOUND_DIRECT_TAG)
             )
         }
+
+        // Explicit priority routing for Telegram, Instagram, WhatsApp, YouTube & AI (matches Karing/Hiddify profiles)
+        routeRules.put(
+            JSONObject()
+                .put(
+                    "domain_keyword",
+                    JSONArray()
+                        .put("telegram")
+                        .put("t.me")
+                        .put("telegra.ph")
+                        .put("instagram")
+                        .put("cdninstagram")
+                        .put("fbcdn")
+                        .put("whatsapp")
+                        .put("youtube")
+                        .put("googlevideo")
+                        .put("ytimg")
+                        .put("openai")
+                        .put("chatgpt")
+                )
+                .put("outbound", OUTBOUND_PROXY_TAG)
+        )
 
         root.put(
             "route",

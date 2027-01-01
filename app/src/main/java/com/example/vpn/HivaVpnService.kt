@@ -417,12 +417,12 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         healthProbeJob?.cancel()
         healthProbeJob = serviceScope.launch {
             VpnStateHolder.setHealthVerifying()
-            // Fast initial handshake verification after tunnel establishes
-            delay(1100L)
+            // Give initial TLS/REALITY handshakes breathing room before active probing
+            delay(2800L)
             if (isStopping.get() || VpnStateHolder.telemetry.value.state != VpnConnectionState.CONNECTED) return@launch
             val firstOk = runInTunnelUrlTestInternal()
             if (!firstOk && !isStopping.get() && VpnStateHolder.telemetry.value.state == VpnConnectionState.CONNECTED) {
-                delay(2000L)
+                delay(2400L)
                 runInTunnelUrlTestInternal()
             }
             // Periodic real tunnel stability & packet-loss probe every 25s
@@ -1190,8 +1190,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         net.contains("ip6") && !net.contains("ip4") -> addrs.filterIsInstance<Inet6Address>()
                         else -> addrs.toList()
                     }
-                    val list = if (filtered.isNotEmpty()) filtered else addrs.toList()
-                    val joined = list.mapNotNull { it.hostAddress?.substringBefore("%") }.joinToString("\n")
+                    val list = (if (filtered.isNotEmpty()) filtered else addrs.toList())
+                        .mapNotNull { it.hostAddress?.substringBefore("%") }
+                        .filterNot { ip -> ip.startsWith("10.10.34.") || ip.startsWith("10.10.35.") }
+                    val joined = list.joinToString("\n")
                     if (joined.isBlank()) {
                         ctx.errorCode(3)
                     } else {
