@@ -53,7 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -312,7 +312,7 @@ fun ConfigCard(
                                     color = protocolAccent,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = HivaMonoFontFamily
                                 )
                             }
 
@@ -325,7 +325,7 @@ fun ConfigCard(
                                     text = extraMeta,
                                     color = AppleTextSecondary,
                                     fontSize = 10.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -359,7 +359,7 @@ fun ConfigCard(
                                     color = AppleTeal,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = HivaMonoFontFamily
                                 )
                             }
                         }
@@ -385,7 +385,7 @@ fun ConfigCard(
                                     color = statusColor,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     maxLines = 1
                                 )
                             }
@@ -403,7 +403,7 @@ fun ConfigCard(
                                     color = statusColor,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     maxLines = 1
                                 )
                             }
@@ -421,7 +421,7 @@ fun ConfigCard(
                                     color = AppleTextTertiary,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = HivaMonoFontFamily
                                 )
                             }
                         }
@@ -445,7 +445,7 @@ fun ConfigCard(
                     text = "${config.server}:${config.port}",
                     color = AppleTextSecondary,
                     fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)

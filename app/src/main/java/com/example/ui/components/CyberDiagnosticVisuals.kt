@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -54,8 +55,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,22 +68,22 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
-import com.example.ui.theme.GeminiPurple
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Aerospace / SOC Tactical Sonar Radar plotting real server nodes by measured latency.
- * Inner ring: <250ms (Emerald), Mid ring: 250-500ms (Cyan/Accent), Outer ring: >500ms (Amber), Rim: Dead (Red).
+ * Aerospace / SOC Tactical Sonar Radar plotting real server nodes by measured latency
+ * and true geodesic azimuth bearing from the user's detected country.
+ * Nodes without verified country coordinates (and Anycast/CDN nodes) are omitted rather than faked.
  */
 @Composable
 fun SocThreatSonarRadar(
     configs: List<ProxyConfig>,
     isScanning: Boolean,
-    geminiCount: Int,
+    originCountryCode: String = "",
     onRunQuickScan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -124,13 +125,19 @@ fun SocThreatSonarRadar(
         if (configs.isEmpty()) 0 else ((alive.size.toFloat() / configs.size) * 100f).toInt()
     }
 
-    // Limit plotted blips to 42 for silky-smooth 60fps rendering
-    val plottedBlips = remember(alive, dead) {
+    val originCoord = remember(originCountryCode) { GeoCoords.lookupCountry(originCountryCode) }
+
+    // Plot ONLY nodes with real country coordinates relative to real user origin (never hash angles)
+    val plottedBlips = remember(alive, dead, originCoord) {
+        if (originCoord == null) return@remember emptyList()
         val list = mutableListOf<RadarBlip>()
         alive.sortedBy { it.pingMs }.take(30).forEachIndexed { idx, cfg ->
-            val angleDeg = (abs(cfg.id.hashCode()) % 360).toFloat()
+            val destCoord = GeoCoords.lookupCountry(cfg.countryCode) ?: return@forEachIndexed
+            val bearingDeg = GeoCoords.bearingDegrees(originCoord, destCoord)
+            // Convert compass bearing (0°=North) to Canvas angle (0°=East, -90°=North)
+            val canvasAngleDeg = bearingDeg - 90f
             val radiusFrac = when {
-                cfg.pingMs <= 250 -> 0.16f + (cfg.pingMs / 250f) * 0.24f
+                cfg.pingMs <= 250 -> 0.18f + (cfg.pingMs / 250f) * 0.22f
                 cfg.pingMs <= 500 -> 0.42f + ((cfg.pingMs - 250f) / 250f) * 0.22f
                 else -> 0.66f + ((cfg.pingMs - 500f).coerceAtMost(1000f) / 1000f) * 0.18f
             }
@@ -139,11 +146,12 @@ fun SocThreatSonarRadar(
                 cfg.pingMs <= 500 -> AppleTeal
                 else -> AppleOrange
             }
-            list.add(RadarBlip(angleDeg, radiusFrac.coerceIn(0.14f, 0.86f), color, isHighlight = idx == 0))
+            list.add(RadarBlip(canvasAngleDeg, radiusFrac.coerceIn(0.14f, 0.86f), color, isHighlight = idx == 0))
         }
         dead.take(12).forEach { cfg ->
-            val angleDeg = (abs(cfg.id.hashCode() * 31) % 360).toFloat()
-            list.add(RadarBlip(angleDeg, 0.92f, AppleRed.copy(alpha = 0.72f), isHighlight = false))
+            val destCoord = GeoCoords.lookupCountry(cfg.countryCode) ?: return@forEach
+            val canvasAngleDeg = GeoCoords.bearingDegrees(originCoord, destCoord) - 90f
+            list.add(RadarBlip(canvasAngleDeg, 0.92f, AppleRed.copy(alpha = 0.72f), isHighlight = false))
         }
         list
     }
@@ -192,10 +200,15 @@ fun SocThreatSonarRadar(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isScanning) "ACTIVE SWEEP • SCANNING" else "SOC SONAR • ${plottedBlips.size} BLIPS",
+                            text = when {
+                                isScanning -> "ACTIVE SWEEP • SCANNING"
+                                originCoord == null -> "مبدأ نامشخص • استعلام IP لازم است"
+                                plottedBlips.isEmpty() -> "داده مکانی واقعی ثبت نشده"
+                                else -> "AZIMUTH RADAR • ${plottedBlips.size} NODES"
+                            },
                             color = radarAccent,
                             fontSize = 9.5.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -337,15 +350,15 @@ fun SocThreatSonarRadar(
                     }
                 }
 
-                // Side tactical readouts
+                // Side tactical readouts (100% measured data)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    RadarMetricLine("HEALTH INDEX", "$healthPct%", if (healthPct >= 40) AppleGreen else AppleOrange)
-                    RadarMetricLine("ACTIVE BLIPS", "${alive.size} / ${configs.size}", AppleTeal)
-                    RadarMetricLine("BEST PING", if (bestPing > 0) "${bestPing} ms" else "--", if (bestPing in 1..250) AppleGreen else AppleTextPrimary)
-                    RadarMetricLine("GEMINI", "$geminiCount", GeminiPurple)
+                    RadarMetricLine("HEALTH", "$healthPct%", if (healthPct >= 40) AppleGreen else AppleOrange)
+                    RadarMetricLine("ALIVE", "${alive.size} / ${configs.size}", AppleTeal)
+                    RadarMetricLine("BEST RTT", if (bestPing > 0) "${bestPing} ms" else "--", if (bestPing in 1..250) AppleGreen else AppleTextPrimary)
+                    RadarMetricLine("DEAD", "${dead.size}", if (dead.isNotEmpty()) AppleRed else AppleTextSecondary)
                 }
             }
         }
@@ -377,7 +390,7 @@ private fun RadarMetricLine(label: String, value: String, valueColor: Color) {
             color = AppleTextTertiary,
             fontSize = 8.5.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1
         )
         Text(
@@ -385,7 +398,8 @@ private fun RadarMetricLine(label: String, value: String, valueColor: Color) {
             color = valueColor,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
+            style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
             maxLines = 1
         )
     }
@@ -543,7 +557,7 @@ fun DnsRaceBattleCard(
                                 text = target.host.take(18),
                                 color = AppleTextTertiary,
                                 fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                         Text(
@@ -551,7 +565,7 @@ fun DnsRaceBattleCard(
                             color = barColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
 
@@ -630,7 +644,7 @@ fun JitterOscilloscopeResult(
                 color = if (summary.lossPercent == 0) AppleGreen else AppleRed,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.Monospace
+                fontFamily = HivaMonoFontFamily
             )
         }
 
@@ -654,7 +668,7 @@ fun JitterOscilloscopeResult(
                         text = if (ms > 0) "${ms}ms" else "DROP",
                         color = barTint,
                         fontSize = 9.5.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(3.dp))
@@ -694,14 +708,14 @@ private fun MiniStatPill(label: String, value: String, color: Color, modifier: M
             text = label,
             color = AppleTextTertiary,
             fontSize = 8.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             fontWeight = FontWeight.Bold
         )
         Text(
             text = value,
             color = color,
             fontSize = 10.5.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             fontWeight = FontWeight.Bold
         )
     }

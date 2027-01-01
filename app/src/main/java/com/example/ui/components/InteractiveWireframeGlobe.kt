@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,12 +47,11 @@ import com.example.ui.theme.AppleGreen
 import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-
-private data class GeoCoord(val latDeg: Double, val lonDeg: Double)
 
 private data class GlobeCountryCluster(
     val code: String,
@@ -63,51 +61,6 @@ private data class GlobeCountryCluster(
     val totalCount: Int,
     val aliveCount: Int,
     val bestPing: Long
-)
-
-private val COUNTRY_COORDS = mapOf(
-    "IR" to GeoCoord(35.69, 51.39),
-    "DE" to GeoCoord(50.11, 8.68),
-    "NL" to GeoCoord(52.37, 4.90),
-    "FI" to GeoCoord(60.17, 24.94),
-    "FR" to GeoCoord(48.86, 2.35),
-    "GB" to GeoCoord(51.51, -0.13),
-    "US" to GeoCoord(38.90, -77.04),
-    "CA" to GeoCoord(43.65, -79.38),
-    "SE" to GeoCoord(59.33, 18.07),
-    "CH" to GeoCoord(47.37, 8.54),
-    "AT" to GeoCoord(48.21, 16.37),
-    "PL" to GeoCoord(52.23, 21.01),
-    "TR" to GeoCoord(41.01, 28.98),
-    "AE" to GeoCoord(25.20, 55.27),
-    "SG" to GeoCoord(1.35, 103.82),
-    "JP" to GeoCoord(35.68, 139.69),
-    "KR" to GeoCoord(37.57, 126.98),
-    "HK" to GeoCoord(22.32, 114.17),
-    "AU" to GeoCoord(-33.87, 151.21),
-    "IT" to GeoCoord(41.90, 12.50),
-    "ES" to GeoCoord(40.42, -3.70),
-    "RO" to GeoCoord(44.43, 26.10),
-    "RU" to GeoCoord(55.76, 37.62),
-    "IN" to GeoCoord(19.08, 72.88),
-    "BR" to GeoCoord(-23.55, -46.63),
-    "NO" to GeoCoord(59.91, 10.75),
-    "DK" to GeoCoord(55.68, 12.57),
-    "BE" to GeoCoord(50.85, 4.35),
-    "CZ" to GeoCoord(50.08, 14.44),
-    "HU" to GeoCoord(47.50, 19.04),
-    "BG" to GeoCoord(42.70, 23.32),
-    "UA" to GeoCoord(50.45, 30.52),
-    "EE" to GeoCoord(59.44, 24.75),
-    "LV" to GeoCoord(56.95, 24.11),
-    "LT" to GeoCoord(54.69, 25.28),
-    "IE" to GeoCoord(53.35, -6.26),
-    "PT" to GeoCoord(38.72, -9.14),
-    "IL" to GeoCoord(32.09, 34.78),
-    "TW" to GeoCoord(25.03, 121.57),
-    "MY" to GeoCoord(3.14, 101.69),
-    "TH" to GeoCoord(13.76, 100.50),
-    "CDN" to GeoCoord(37.77, -122.42)
 )
 
 /**
@@ -126,10 +79,11 @@ fun InteractiveWireframeGlobe(
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
 
+    val anycastCount = remember(configs) { configs.count { it.countryCode.equals("CDN", ignoreCase = true) } }
     val clusters = remember(configs) {
         configs
-            .filter { it.countryCode.isNotBlank() && COUNTRY_COORDS.containsKey(it.countryCode) }
-            .groupBy { it.countryCode }
+            .filter { GeoCoords.lookupCountry(it.countryCode) != null }
+            .groupBy { it.countryCode.uppercase() }
             .map { (code, list) ->
                 val sample = list.first()
                 val alive = list.filter { it.isAlive }
@@ -137,8 +91,8 @@ fun InteractiveWireframeGlobe(
                 GlobeCountryCluster(
                     code = code,
                     flag = sample.flagEmoji.ifBlank { "🌐" },
-                    name = if (code == "CDN") "CDN" else sample.countryName.substringBefore(" ("),
-                    coord = COUNTRY_COORDS[code]!!,
+                    name = sample.countryName.substringBefore(" ("),
+                    coord = GeoCoords.lookupCountry(code)!!,
                     totalCount = list.size,
                     aliveCount = alive.size,
                     bestPing = best
@@ -172,9 +126,9 @@ fun InteractiveWireframeGlobe(
         pts
     }
 
+    // Never fall back to a hardcoded origin country when user IP geo is unknown
     val originCoord = remember(myIpInfo?.countryCode) {
-        val code = myIpInfo?.countryCode?.uppercase().orEmpty()
-        COUNTRY_COORDS[code] ?: COUNTRY_COORDS["IR"]!!
+        GeoCoords.lookupCountry(myIpInfo?.countryCode)
     }
 
     val selectedCluster = clusters.firstOrNull { it.code == selectedCode }
@@ -205,7 +159,8 @@ fun InteractiveWireframeGlobe(
                         "${selectedCluster.flag} ${selectedCluster.name} • ${selectedCluster.aliveCount}/${selectedCluster.totalCount} سالم" +
                             if (selectedCluster.bestPing > 0) " • ${selectedCluster.bestPing}ms" else ""
                     } else {
-                        "${clusters.size} موقعیت فعال • برای چرخاندن بکشید"
+                        val anycastNote = if (anycastCount > 0) " • $anycastCount Anycast جدا" else ""
+                        "${clusters.size} کشور واقعی$anycastNote • برای چرخاندن بکشید"
                     },
                     color = if (selectedCluster != null) paletteColors.accent else AppleTextSecondary,
                     fontSize = 11.5.sp
@@ -314,11 +269,13 @@ fun InteractiveWireframeGlobe(
                     }
                 }
 
-                // Origin node (user location)
-                val (ox, oy, oz) = latLonToXYZ(originCoord)
-                val (opx, opy, opz) = project(ox, oy, oz, radius, cx, cy)
+                // Draw origin beacon & great-circle arcs ONLY when user's real country is known
+                val originProjected = originCoord?.let {
+                    val (ox, oy, oz) = latLonToXYZ(it)
+                    val proj = project(ox, oy, oz, radius, cx, cy)
+                    Triple(Triple(ox, oy, oz), proj, true)
+                }
 
-                // Great-circle connection arcs to real active server countries
                 clusters.take(10).forEach { cluster ->
                     val (tx, ty, tz) = latLonToXYZ(cluster.coord)
                     val isSelected = selectedCode == cluster.code
@@ -328,48 +285,50 @@ fun InteractiveWireframeGlobe(
                         else -> AppleTeal
                     }
 
-                    val arcPath = Path()
-                    val steps = 20
-                    var started = false
-                    var travelerPos: Offset? = null
-                    val travelStep = (arcPhase * steps).toInt().coerceIn(0, steps)
+                    if (originProjected != null) {
+                        val (ox, oy, oz) = originProjected.first
+                        val arcPath = Path()
+                        val steps = 20
+                        var started = false
+                        var travelerPos: Offset? = null
+                        val travelStep = (arcPhase * steps).toInt().coerceIn(0, steps)
 
-                    for (s in 0..steps) {
-                        val t = s / steps.toFloat()
-                        val lx = ox + (tx - ox) * t
-                        val ly = oy + (ty - oy) * t
-                        val lz = oz + (tz - oz) * t
-                        val norm = kotlin.math.sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(0.001f)
-                        // Lift midpoint smoothly above sphere surface
-                        val lift = 1f + sin(t * PI.toFloat()) * 0.24f
-                        val (px, py, pz) = project(
-                            (lx / norm) * lift,
-                            (ly / norm) * lift,
-                            (lz / norm) * lift,
-                            radius, cx, cy
-                        )
-                        if (pz > -0.25f) {
-                            if (!started) {
-                                arcPath.moveTo(px, py)
-                                started = true
+                        for (s in 0..steps) {
+                            val t = s / steps.toFloat()
+                            val lx = ox + (tx - ox) * t
+                            val ly = oy + (ty - oy) * t
+                            val lz = oz + (tz - oz) * t
+                            val norm = kotlin.math.sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(0.001f)
+                            val lift = 1f + sin(t * PI.toFloat()) * 0.24f
+                            val (px, py, pz) = project(
+                                (lx / norm) * lift,
+                                (ly / norm) * lift,
+                                (lz / norm) * lift,
+                                radius, cx, cy
+                            )
+                            if (pz > -0.25f) {
+                                if (!started) {
+                                    arcPath.moveTo(px, py)
+                                    started = true
+                                } else {
+                                    arcPath.lineTo(px, py)
+                                }
+                                if (s == travelStep && (cluster.aliveCount > 0 || isSelected)) {
+                                    travelerPos = Offset(px, py)
+                                }
                             } else {
-                                arcPath.lineTo(px, py)
+                                started = false
                             }
-                            if (s == travelStep && (cluster.aliveCount > 0 || isSelected)) {
-                                travelerPos = Offset(px, py)
-                            }
-                        } else {
-                            started = false
                         }
-                    }
 
-                    drawPath(
-                        path = arcPath,
-                        color = arcColor.copy(alpha = if (isSelected) 0.85f else if (cluster.aliveCount > 0) 0.42f else 0.16f),
-                        style = Stroke(width = (if (isSelected) 1.8f else 1.0f).dp.toPx())
-                    )
-                    travelerPos?.let { pos ->
-                        drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = pos)
+                        drawPath(
+                            path = arcPath,
+                            color = arcColor.copy(alpha = if (isSelected) 0.85f else if (cluster.aliveCount > 0) 0.42f else 0.16f),
+                            style = Stroke(width = (if (isSelected) 1.8f else 1.0f).dp.toPx())
+                        )
+                        travelerPos?.let { pos ->
+                            drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = pos)
+                        }
                     }
 
                     // Server Country Node Glow
@@ -388,15 +347,18 @@ fun InteractiveWireframeGlobe(
                     }
                 }
 
-                // Draw origin beacon if front-facing
-                if (opz > -0.15f) {
-                    drawCircle(
-                        color = paletteColors.accent.copy(alpha = 0.28f),
-                        radius = 8.dp.toPx() * pulseScale,
-                        center = Offset(opx, opy)
-                    )
-                    drawCircle(color = paletteColors.accent, radius = 4.2.dp.toPx(), center = Offset(opx, opy))
-                    drawCircle(color = Color.White, radius = 1.8.dp.toPx(), center = Offset(opx, opy))
+                // Draw origin beacon if known and front-facing
+                if (originProjected != null) {
+                    val (opx, opy, opz) = originProjected.second
+                    if (opz > -0.15f) {
+                        drawCircle(
+                            color = paletteColors.accent.copy(alpha = 0.28f),
+                            radius = 8.dp.toPx() * pulseScale,
+                            center = Offset(opx, opy)
+                        )
+                        drawCircle(color = paletteColors.accent, radius = 4.2.dp.toPx(), center = Offset(opx, opy))
+                        drawCircle(color = Color.White, radius = 1.8.dp.toPx(), center = Offset(opx, opy))
+                    }
                 }
             }
         }
@@ -444,7 +406,7 @@ fun InteractiveWireframeGlobe(
                                 color = if (isSelected) paletteColors.accent else AppleTextPrimary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                             if (cluster.bestPing > 0) {
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -452,7 +414,7 @@ fun InteractiveWireframeGlobe(
                                     text = "${cluster.bestPing}",
                                     color = AppleGreen,
                                     fontSize = 9.5.sp,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = HivaMonoFontFamily
                                 )
                             }
                         }

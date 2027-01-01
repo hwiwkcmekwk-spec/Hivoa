@@ -37,7 +37,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -241,14 +241,14 @@ fun WorldExitArcMapCard(
                     BreathingStatusDot(color = accent, size = 6.dp, isActive = isActiveTunnel)
                     Text(
                         text = when {
-                            originCode.isNotBlank() && exitCode.isNotBlank() -> "GEO-LINK // $originCode → $exitCode"
-                            exitCode.isNotBlank() -> "EXIT // $exitCode"
-                            else -> "EXIT // نامشخص"
+                            originCode.isNotBlank() && exitCode.isNotBlank() -> "مسیر خروجی • $originCode → $exitCode"
+                            exitCode.isNotBlank() -> "خروجی • $exitCode"
+                            else -> "خروجی • نامشخص"
                         },
                         color = accent,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.7.sp
                     )
                 }
@@ -257,7 +257,7 @@ fun WorldExitArcMapCard(
                     color = AppleTextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -407,10 +407,10 @@ fun WorldExitArcMapCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (originCode.isNotBlank()) {
-                        Text(text = originCode, color = AppleTeal, fontSize = 8.5.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                        Text(text = originCode, color = AppleTeal, fontSize = 8.5.sp, fontWeight = FontWeight.Black, fontFamily = HivaMonoFontFamily)
                         Text(text = "⟶", color = AppleTextTertiary, fontSize = 9.sp)
                     }
-                    Text(text = "$exitFlag ${exitCode.ifBlank { "نامشخص" }}", color = AppleTextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text(text = "$exitFlag ${exitCode.ifBlank { "نامشخص" }}", color = AppleTextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = HivaMonoFontFamily)
                 }
 
                 if (destination != null) {
@@ -418,7 +418,7 @@ fun WorldExitArcMapCard(
                         text = String.format(java.util.Locale.US, "%.2f°, %.2f°", destination.lat, destination.lon),
                         color = accent.copy(alpha = 0.72f),
                         fontSize = 8.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)

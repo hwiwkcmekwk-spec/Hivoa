@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -73,6 +75,7 @@ import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
 import com.example.vpn.TunnelHealthStatus
 import com.example.vpn.VpnConnectionState
@@ -139,9 +142,28 @@ fun VpnOrbHero(
         label = "orbSecondaryColor"
     )
 
-    val isReactorActive = state == VpnConnectionState.CONNECTING ||
-        state == VpnConnectionState.CONNECTED ||
-        state == VpnConnectionState.DISCONNECTING
+    val reduceMotion = rememberReduceMotion()
+    val isReactorActive = !reduceMotion && (
+        state == VpnConnectionState.CONNECTING ||
+            state == VpnConnectionState.CONNECTED ||
+            state == VpnConnectionState.DISCONNECTING
+        )
+
+    val buttonCornerRadius by animateDpAsState(
+        targetValue = when (state) {
+            VpnConnectionState.DISCONNECTED -> 76.dp // Full circle
+            VpnConnectionState.CONNECTING -> 42.dp   // Expressive rounded square
+            VpnConnectionState.CONNECTED -> 34.dp    // Shield squircle
+            VpnConnectionState.DISCONNECTING -> 44.dp
+            VpnConnectionState.ERROR -> 22.dp        // Sharper warning edges
+        },
+        animationSpec = if (reduceMotion) tween(0) else spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "orbButtonShape"
+    )
+    val buttonShape = RoundedCornerShape(buttonCornerRadius)
 
     val orbitAngle: Float
     val counterOrbitAngle: Float
@@ -521,42 +543,42 @@ fun VpnOrbHero(
                 }
             }
 
-            // 8. Tactile Holographic Reactor Core Button
+            // 8. Expressive State-Morphed Primary Action Core
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .liquidSpringScale(interactionSource, pressedScale = 0.91f)
+                    .liquidSpringScale(interactionSource, pressedScale = 0.92f)
                     .scale(orbScale)
                     .size(152.dp)
-                    .clip(CircleShape)
+                    .clip(buttonShape)
                     .background(
                         Brush.radialGradient(
                             colors = listOf(
                                 primaryColor.copy(
                                     alpha = when (state) {
-                                        VpnConnectionState.CONNECTED -> 0.50f
-                                        VpnConnectionState.CONNECTING -> 0.42f
-                                        VpnConnectionState.ERROR -> 0.36f
-                                        else -> 0.25f
+                                        VpnConnectionState.CONNECTED -> 0.44f
+                                        VpnConnectionState.CONNECTING -> 0.36f
+                                        VpnConnectionState.ERROR -> 0.32f
+                                        else -> 0.22f
                                     }
                                 ),
-                                Color(0xFF0A1420),
-                                Color(0xFF03060A)
+                                Color(0xFF0A121D),
+                                Color(0xFF05080D)
                             ),
                             center = Offset(120f, 96f),
                             radius = 330f
                         )
                     )
                     .border(
-                        width = 1.6.dp,
+                        width = 1.5.dp,
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.48f),
+                                Color.White.copy(alpha = 0.42f),
                                 primaryColor.copy(alpha = 0.72f),
-                                secondaryColor.copy(alpha = 0.36f)
+                                secondaryColor.copy(alpha = 0.32f)
                             )
                         ),
-                        shape = CircleShape
+                        shape = buttonShape
                     )
                     .clickable(
                         interactionSource = interactionSource,
@@ -690,7 +712,7 @@ fun VpnOrbHero(
                                     color = Color.White,
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     letterSpacing = 0.8.sp
                                 )
                             }
@@ -740,7 +762,7 @@ fun VpnOrbHero(
                                 color = primaryColor,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 letterSpacing = 1.sp
                             )
                         }
@@ -796,7 +818,7 @@ fun VpnOrbHero(
                         color = primaryColor,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -815,7 +837,7 @@ fun VpnOrbHero(
                         color = AppleTextSecondary,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             }

@@ -44,7 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -176,16 +176,16 @@ fun TunnelPipelineStrip(
                     BreathingStatusDot(color = linkColor, size = 6.dp, isActive = isLive)
                     Text(
                         text = when (state) {
-                            VpnConnectionState.CONNECTED -> "ROUTE // ENCRYPTED"
-                            VpnConnectionState.CONNECTING -> "ROUTE // HANDSHAKE"
-                            VpnConnectionState.DISCONNECTING -> "ROUTE // CLOSING"
-                            VpnConnectionState.ERROR -> "ROUTE // FAULT"
-                            VpnConnectionState.DISCONNECTED -> "ROUTE // STANDBY"
+                            VpnConnectionState.CONNECTED -> "مسیر متصل"
+                            VpnConnectionState.CONNECTING -> "در حال اتصال"
+                            VpnConnectionState.DISCONNECTING -> "در حال قطع"
+                            VpnConnectionState.ERROR -> "خطای مسیر"
+                            VpnConnectionState.DISCONNECTED -> "آماده اتصال"
                         },
                         color = linkColor,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.8.sp
                     )
                 }
@@ -193,7 +193,7 @@ fun TunnelPipelineStrip(
                     text = if (settings.enableTlsFragment) "FRAG: ON • ${settings.dnsMode.name}" else "DNS: ${settings.dnsMode.name}",
                     color = AppleTextTertiary,
                     fontSize = 9.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -335,11 +335,11 @@ fun ActiveExitCountryBanner(
                 ) {
                     BreathingStatusDot(color = AppleGreen, size = 6.dp, isActive = true)
                     Text(
-                        text = if (telemetry.exitFlagVerified) "EXIT // VERIFIED" else "EXIT // ACTIVE",
+                        text = if (telemetry.exitFlagVerified) "خروجی تأییدشده" else "خروجی فعال",
                         color = AppleGreen,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.7.sp
                     )
                     if (countryCode.isNotBlank()) {
@@ -355,7 +355,7 @@ fun ActiveExitCountryBanner(
                                 color = AppleGreen,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                     }
@@ -391,7 +391,7 @@ fun ActiveExitCountryBanner(
                             color = AppleTeal,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -454,7 +454,7 @@ private fun PipelineNodeBadge(
             color = if (isActive) AppleTextPrimary else AppleTextTertiary,
             fontSize = 8.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

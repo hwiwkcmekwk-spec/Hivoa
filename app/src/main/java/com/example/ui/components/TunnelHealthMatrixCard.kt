@@ -32,7 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,11 +119,11 @@ fun TunnelHealthMatrixCard(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = "TUNNEL HEALTH // $badgeText",
+                            text = "سلامت تونل • $badgeText",
                             color = accent,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             letterSpacing = 0.6.sp
                         )
                         Text(
@@ -269,7 +269,7 @@ private fun HealthMetricPill(
             color = color,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1
         )
     }

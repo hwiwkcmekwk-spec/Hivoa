@@ -45,7 +45,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -162,10 +162,10 @@ fun NeuralHarvesterTopologyCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (isExtracting) "INGESTING // BASE64 + MIRRORS" else "NEURAL PIPELINE • ${sources.size} UPLINKS",
+                        text = if (isExtracting) "در حال دریافت و رمزگشایی منابع" else "خط استخراج • ${sources.size} منبع",
                         color = activeAccent,
                         fontSize = 9.5.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -182,7 +182,7 @@ fun NeuralHarvesterTopologyCard(
                         color = activeAccent,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             }
@@ -322,7 +322,7 @@ fun NeuralHarvesterTopologyCard(
                         color = activeAccent,
                         fontSize = 7.5.sp,
                         fontWeight = FontWeight.Black,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             }
@@ -416,7 +416,7 @@ fun LivePayloadScannerBar(
                 color = AppleGreen,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Black,
-                fontFamily = FontFamily.Monospace
+                fontFamily = HivaMonoFontFamily
             )
         }
 
@@ -433,7 +433,7 @@ fun LivePayloadScannerBar(
                     color = color,
                     fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

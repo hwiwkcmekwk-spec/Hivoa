@@ -70,7 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -360,7 +360,7 @@ fun ConfigDetailSheetOverlay(
                                         color = statusColor,
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = HivaMonoFontFamily,
                                         maxLines = 1
                                     )
                                 }
@@ -548,7 +548,7 @@ private fun DetailMetaRow(
             color = valueColor,
             fontSize = 12.sp,
             fontWeight = if (scramble) FontWeight.SemiBold else FontWeight.Medium,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)

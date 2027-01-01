@@ -92,6 +92,7 @@ import com.example.ui.theme.AppleRed
 import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
 import com.example.vpn.ConnectionPreset
 import com.example.vpn.DnsMode
@@ -228,7 +229,7 @@ fun VpnHomeScreen(
                                 color = AppleTextPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 letterSpacing = 0.8.sp
                             )
                             Row(
@@ -239,20 +240,20 @@ fun VpnHomeScreen(
                                 Text(
                                     text = when (state) {
                                         VpnConnectionState.CONNECTED -> when (telemetry.healthStatus) {
-                                            TunnelHealthStatus.VERIFIED -> "SHIELD // VERIFIED"
-                                            TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "SHIELD // CHECKING"
-                                            TunnelHealthStatus.DEGRADED -> "SHIELD // DEGRADED"
-                                            TunnelHealthStatus.NO_INTERNET -> "SHIELD // NO DATA"
+                                            TunnelHealthStatus.VERIFIED -> "متصل • تأییدشده"
+                                            TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "متصل • بررسی..."
+                                            TunnelHealthStatus.DEGRADED -> "متصل • ناپایدار"
+                                            TunnelHealthStatus.NO_INTERNET -> "بدون داده"
                                         }
-                                        VpnConnectionState.CONNECTING -> "TUNNEL // SYNC"
-                                        VpnConnectionState.DISCONNECTING -> "TUNNEL // CLOSE"
-                                        VpnConnectionState.ERROR -> "SHIELD // FAULT"
-                                        VpnConnectionState.DISCONNECTED -> "SHIELD // READY"
+                                        VpnConnectionState.CONNECTING -> "در حال اتصال"
+                                        VpnConnectionState.DISCONNECTING -> "در حال قطع"
+                                        VpnConnectionState.ERROR -> "خطا در اتصال"
+                                        VpnConnectionState.DISCONNECTED -> "قطع"
                                     },
                                     color = statusColor,
-                                    fontSize = 8.5.sp,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -311,7 +312,7 @@ fun VpnHomeScreen(
                                 color = AppleTextPrimary,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -673,7 +674,7 @@ fun VpnHomeScreen(
                                 color = if (isSelected) Color.White else presetAccent,
                                 fontSize = 8.5.sp,
                                 fontWeight = FontWeight.Black,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(if (isSelected) presetAccent else presetAccent.copy(alpha = 0.16f))
@@ -803,7 +804,7 @@ fun VpnHomeScreen(
                                 text = "@By_Hiva",
                                 color = Color(0xFF2AABEE),
                                 fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
@@ -847,7 +848,7 @@ fun VpnHomeScreen(
                                 text = "@By_Hiva",
                                 color = Color(0xFF68B82E),
                                 fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = HivaMonoFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )

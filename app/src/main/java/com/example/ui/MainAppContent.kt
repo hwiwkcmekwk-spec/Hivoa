@@ -620,7 +620,10 @@ fun MainAppContent(
                             onToggleVpnConfig = { cfg -> toggleVpnForConfig(cfg) }
                         )
                         AppTab.EXTRACTOR -> ExtractorScreen(viewModel = viewModel)
-                        AppTab.DIAGNOSTICS -> NetworkDiagnosticScreen(viewModel = viewModel)
+                        AppTab.DIAGNOSTICS -> NetworkDiagnosticScreen(
+                            viewModel = viewModel,
+                            telemetry = vpnTelemetry
+                        )
                         AppTab.COMMUNITY -> CommunityProfileScreen(
                             telemetry = vpnTelemetry,
                             settings = vpnSettings,

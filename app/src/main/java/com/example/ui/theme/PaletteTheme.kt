@@ -10,10 +10,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Three ultra-refined OLED palettes selectable in Profile without adding clutter:
- * - SAPPHIRE: Pure iOS OLED black + Apple System Blue
- * - TERMINAL_EMERALD: Obsidian charcoal + crisp security-tool Emerald
- * - TITANIUM_MONO: Deep graphite black + cool Titanium Silver
+ * Three OLED-first Modern Security Console palettes selectable in Profile.
+ * Each palette maintains near-black OLED background, +4% surface elevation steps,
+ * 6-8% hairline borders, and a single crisp accent color.
  */
 enum class HivaPalette(
     val id: String,
@@ -25,23 +24,23 @@ enum class HivaPalette(
     SAPPHIRE(
         id = "sapphire",
         title = "Sapphire",
-        subtitle = "آبی آیفونی",
+        subtitle = "آبی کنسول",
         swatchPrimary = Color(0xFF0A84FF),
-        swatchBg = Color(0xFF000000)
+        swatchBg = Color(0xFF05080D)
     ),
     TERMINAL_EMERALD(
         id = "terminal_emerald",
         title = "Emerald",
         subtitle = "سبز ترمینال",
         swatchPrimary = Color(0xFF00E676),
-        swatchBg = Color(0xFF070A09)
+        swatchBg = Color(0xFF050A08)
     ),
     TITANIUM_MONO(
         id = "titanium_mono",
         title = "Titanium",
         subtitle = "تیتانیوم مونو",
         swatchPrimary = Color(0xFFD6DAE0),
-        swatchBg = Color(0xFF08080A)
+        swatchBg = Color(0xFF07080B)
     );
 
     companion object {
@@ -54,6 +53,7 @@ data class HivaPaletteColors(
     val background: Color,
     val surface: Color,
     val surfaceElevated: Color,
+    val surfaceTertiary: Color,
     val separator: Color,
     val accent: Color,
     val accentSoft: Color,
@@ -66,41 +66,44 @@ data class HivaPaletteColors(
 fun HivaPalette.toColors(): HivaPaletteColors = when (this) {
     HivaPalette.SAPPHIRE -> HivaPaletteColors(
         palette = this,
-        background = Color(0xFF000000),
-        surface = Color(0xFF1C1C1E),
-        surfaceElevated = Color(0xFF2C2C2E),
-        separator = Color(0xFF38383A),
+        background = Color(0xFF05080D),
+        surface = Color(0xFF0E131B),
+        surfaceElevated = Color(0xFF161D28),
+        surfaceTertiary = Color(0xFF1F2735),
+        separator = Color(0x14FFFFFF),
         accent = Color(0xFF0A84FF),
-        accentSoft = Color(0x260A84FF),
+        accentSoft = Color(0x220A84FF),
         onAccent = Color.White,
-        secondaryAccent = Color(0xFF64D2FF),
-        dockGlass = Color(0xDC161618),
-        sheenColor = Color(0xFF64A8FF)
+        secondaryAccent = Color(0xFF0A84FF),
+        dockGlass = Color(0xDF0B1017),
+        sheenColor = Color(0xFF5CAEFF)
     )
     HivaPalette.TERMINAL_EMERALD -> HivaPaletteColors(
         palette = this,
-        background = Color(0xFF070A09),
-        surface = Color(0xFF101714),
-        surfaceElevated = Color(0xFF192420),
-        separator = Color(0xFF25352F),
+        background = Color(0xFF050A08),
+        surface = Color(0xFF0C1511),
+        surfaceElevated = Color(0xFF14201B),
+        surfaceTertiary = Color(0xFF1D2C26),
+        separator = Color(0x14FFFFFF),
         accent = Color(0xFF00E676),
-        accentSoft = Color(0x2600E676),
+        accentSoft = Color(0x2200E676),
         onAccent = Color(0xFF04140B),
-        secondaryAccent = Color(0xFF00E5FF),
-        dockGlass = Color(0xE00C1310),
+        secondaryAccent = Color(0xFF00E676),
+        dockGlass = Color(0xE00A130F),
         sheenColor = Color(0xFF00E676)
     )
     HivaPalette.TITANIUM_MONO -> HivaPaletteColors(
         palette = this,
-        background = Color(0xFF08080A),
-        surface = Color(0xFF15161A),
-        surfaceElevated = Color(0xFF22242A),
-        separator = Color(0xFF343740),
+        background = Color(0xFF07080B),
+        surface = Color(0xFF101217),
+        surfaceElevated = Color(0xFF191C23),
+        surfaceTertiary = Color(0xFF232730),
+        separator = Color(0x14FFFFFF),
         accent = Color(0xFFD6DAE0),
-        accentSoft = Color(0x24D6DAE0),
-        onAccent = Color(0xFF0B0C0F),
-        secondaryAccent = Color(0xFF9EA6B2),
-        dockGlass = Color(0xE0121317),
+        accentSoft = Color(0x20D6DAE0),
+        onAccent = Color(0xFF090B0E),
+        secondaryAccent = Color(0xFFD6DAE0),
+        dockGlass = Color(0xE00E1015),
         sheenColor = Color(0xFFFFFFFF)
     )
 }
@@ -116,7 +119,6 @@ object HivaTheme {
 
 /**
  * Isolated SharedPreferences store for UI palette choice only.
- * Never touches config caches, networking, or ViewModel logic.
  */
 object HivaThemeStore {
     private const val PREFS_NAME = "hiva_theme_prefs"

@@ -95,7 +95,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -248,10 +248,10 @@ fun CyberPowerToolsSheetOverlay(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "CYBER OPS SUITE // 2026–2027",
+                                        text = "ابزارهای شبکه و امنیت",
                                         color = AppleTeal,
                                         fontSize = 9.5.sp,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = HivaMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.8.sp
                                     )
@@ -455,7 +455,7 @@ private fun CfScannerTabContent(onApplyCleanIp: (String) -> Int) {
                         text = "بررسی‌شده: $checkedCount / $totalCount • یافت‌شده: ${results.size}",
                         color = AppleTeal,
                         fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
 
@@ -527,13 +527,13 @@ private fun CfScannerTabContent(onApplyCleanIp: (String) -> Int) {
                             color = AppleTextPrimary,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                         Text(
                             text = "${item.rangeLabel} • ${item.rttMs} ms",
                             color = color,
                             fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -743,7 +743,7 @@ private fun LeakMetricRow(label: String, value: String) {
             text = value,
             color = AppleTextPrimary,
             fontSize = 11.5.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -803,7 +803,7 @@ private fun LanShareTabContent(
                     text = "گوش‌دادن mixed proxy روی 0.0.0.0:${settings.effectiveLanPort}",
                     color = AppleTextSecondary,
                     fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = HivaMonoFontFamily
                 )
             }
             Switch(
@@ -937,7 +937,7 @@ private fun CoreLogsTabContent() {
                 text = "SING-BOX LIVE LOGS (${entries.size})",
                 color = AppleTeal,
                 fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = HivaMonoFontFamily,
                 fontWeight = FontWeight.Bold
             )
             Row {
@@ -982,7 +982,7 @@ private fun CoreLogsTabContent() {
                         text = "// منتظر رویدادهای هسته sing-box...",
                         color = AppleTextTertiary,
                         fontSize = 11.5.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             } else {
@@ -1005,7 +1005,7 @@ private fun CoreLogsTabContent() {
                             text = "[${entry.formattedTime}] [${entry.tag}] ${entry.message}",
                             color = color,
                             fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             lineHeight = 14.sp
                         )
                     }

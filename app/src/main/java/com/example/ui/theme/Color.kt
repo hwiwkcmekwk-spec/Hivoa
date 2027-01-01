@@ -3,67 +3,68 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // ======================================================
-// HIVA CONFIG — AUTHENTIC iOS 26 / 2027 LIQUID GLASS SYSTEM
-// Pure OLED black canvas, calm neutral grouped surfaces,
-// hairline separators, and restrained Apple System accents.
+// HIVA CONFIG — MODERN SECURITY CONSOLE (OLED-FIRST)
+// Deep near-black OLED canvas, +4% stepped surfaces,
+// 7% hairline separators, single accent per palette,
+// and WCAG AA (>= 4.5:1) label contrast.
 // ======================================================
 
-// Pure OLED Dark Canvas (Authentic iOS System Background)
-val AppleBackground = Color(0xFF000000)        // True iOS OLED black
-val AppleGroupedBackground = Color(0xFF000000) // iOS Inset Grouped canvas
+// OLED Dark Canvas (Sapphire base)
+val AppleBackground = Color(0xFF05080D)
+val AppleGroupedBackground = Color(0xFF05080D)
 
-// Authentic iOS Dark Grouped Materials
-val AppleSurface = Color(0xFF1C1C1E)           // secondarySystemGroupedBackground
-val AppleSurfaceElevated = Color(0xFF2C2C2E)   // tertiarySystemGroupedBackground
-val AppleSurfaceTertiary = Color(0xFF3A3A3C)   // Elevated controls / active tracks
-val AppleSurfaceSubtle = Color(0xFF121214)     // Subtle recessed fill
+// Stepped Dark Surfaces (+4% luminance per layer)
+val AppleSurface = Color(0xFF0E131B)
+val AppleSurfaceElevated = Color(0xFF161D28)
+val AppleSurfaceTertiary = Color(0xFF1F2735)
+val AppleSurfaceSubtle = Color(0xFF0A0E15)
 
-// Crisp iOS Hairline Separators
-val AppleSeparator = Color(0xFF38383A)         // Authentic iOS dark separator
-val AppleSeparatorOpaque = Color(0xFF2C2C2E)   // Subtle card hairline rim
-val AppleBorderSubtle = Color(0x1FFFFFFF)      // 12% specular white glass rim
+// Crisp Hairline Separators (6–8% white)
+val AppleSeparator = Color(0x14FFFFFF)         // ~8% white hairline
+val AppleSeparatorOpaque = Color(0xFF1F2633)
+val AppleBorderSubtle = Color(0x12FFFFFF)      // ~7% white card rim
 
-// Authentic Apple iOS Dark Mode System Accents
-val AppleBlue = Color(0xFF0A84FF)              // iOS System Blue
-val AppleGreen = Color(0xFF30D158)             // iOS System Green
-val AppleRed = Color(0xFFFF453A)               // iOS System Red
-val AppleOrange = Color(0xFFFF9F0A)            // iOS System Orange
-val AppleYellow = Color(0xFFFFD60A)            // iOS System Yellow
-val ApplePurple = Color(0xFFBF5AF2)            // iOS System Purple
-val AppleIndigo = Color(0xFF5E5CE6)            // iOS System Indigo
-val AppleTeal = Color(0xFF64D2FF)              // iOS System Cyan
+// Semantic State Colors (never decorative "always green")
+val AppleBlue = Color(0xFF0A84FF)              // Sapphire primary accent
+val AppleGreen = Color(0xFF30D158)             // Connected & verified
+val AppleRed = Color(0xFFFF453A)               // Error / unreachable
+val AppleOrange = Color(0xFFFF9F0A)            // In-progress / degraded
+val AppleYellow = Color(0xFFFFD60A)            // Warning
+val ApplePurple = Color(0xFFBF5AF2)            // Secondary utility
+val AppleIndigo = Color(0xFF5E5CE6)
+val AppleTeal = Color(0xFF64D2FF)              // Active probe / handshake
 
-// Authentic iOS Label Hierarchy
-val AppleTextPrimary = Color(0xFFFFFFFF)       // label
-val AppleTextSecondary = Color(0xFF98989D)     // secondaryLabel
-val AppleTextTertiary = Color(0xFF636366)      // tertiaryLabel
-val AppleTextQuaternary = Color(0xFF48484A)    // quaternaryLabel
+// High-Contrast Label Hierarchy (WCAG AA >= 4.5:1 on #05080D and #0E131B)
+val AppleTextPrimary = Color(0xFFF5F7FA)       // > 17:1 contrast
+val AppleTextSecondary = Color(0xFFA9B2C0)     // ~9.2:1 on #05080D
+val AppleTextTertiary = Color(0xFF8892A2)      // ~6.2:1 on #05080D, ~5.3:1 on #0E131B
+val AppleTextQuaternary = Color(0xFF6C7686)
 
-// Frosted Liquid Glass Materials
-val AppleFrostedGlass = Color(0xD61C1C1E)      // 84% frosted sheet
-val AppleDockGlass = Color(0xDC161618)         // 86% floating liquid glass tab bar
-val ApplePillBackground = Color(0xFF2C2C2E)    // Neutral iOS pill fill
+// Single-Layer Navigation Liquid Glass Materials (dock & overlay sheets only)
+val AppleFrostedGlass = Color(0xDC0E131B)
+val AppleDockGlass = Color(0xDF0B1017)
+val ApplePillBackground = Color(0xFF161D28)
 
-// Brand colors
+// Brand colors (Iranian bypass list & official channels only)
 val TelegramAppleBlue = Color(0xFF2AABEE)
 val RubikaAppleGreen = Color(0xFF68B82E)
 val RubikaAppleRuby = Color(0xFFE84A52)
 
-// Subtle Gemini AI Accent (refined Apple Intelligence purple/blue)
+// Utility Accent Tokens
 val GeminiPurple = Color(0xFFBF5AF2)
 val GeminiBlue = Color(0xFF0A84FF)
 val GeminiCyan = Color(0xFF64D2FF)
 val GeminiGradientStart = Color(0xFF7B4DFF)
 val GeminiGradientEnd = Color(0xFF0A84FF)
 
-// Subtle Liquid Glass Specular Highlights (restrained — never flashy)
-val GlassHighlightTop = Color(0x28FFFFFF)
+// Restrained Specular Highlights
+val GlassHighlightTop = Color(0x22FFFFFF)
 val GlassHighlightBottom = Color(0x05FFFFFF)
-val AuroraBlueGlow = Color(0x140A84FF)
-val AuroraEmeraldGlow = Color(0x1030D158)
-val AuroraPurpleGlow = Color(0x10BF5AF2)
+val AuroraBlueGlow = Color(0x120A84FF)
+val AuroraEmeraldGlow = Color(0x0E30D158)
+val AuroraPurpleGlow = Color(0x0EBF5AF2)
 
-// Compatibility Tokens (preserve all existing imports)
+// Compatibility Tokens (preserve existing imports)
 val CyberBlack = AppleBackground
 val CyberDarkSurface = AppleSurface
 val CyberSurfaceVariant = AppleSurfaceElevated

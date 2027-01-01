@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -53,8 +54,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -190,11 +192,11 @@ fun LiveTrafficWaveChart(
                     }
                     val srcSuffix = telemetry.speedSource.takeIf { it.isNotBlank() && isConnected }?.let { " • $it" }.orEmpty()
                     Text(
-                        text = if (isConnected) "LIVE$srcSuffix" else "TELEMETRY // STANDBY",
+                        text = if (isConnected) "زنده$srcSuffix" else "در انتظار اتصال",
                         color = if (isConnected) AppleGreen else AppleTextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.8.sp
                     )
                 }
@@ -557,7 +559,8 @@ private fun RadialSpeedGaugeCard(
                     color = if (isLive && bps > 0L) AppleTextPrimary else AppleTextSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
+                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
                     maxLines = 1
                 )
                 Text(
@@ -574,7 +577,7 @@ private fun RadialSpeedGaugeCard(
             text = subText,
             color = AppleTextTertiary,
             fontSize = 9.sp,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -632,7 +635,8 @@ private fun TrafficKpiTile(
             color = valueColor,
             fontSize = 14.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
+            style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

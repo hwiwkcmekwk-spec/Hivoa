@@ -32,17 +32,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -62,10 +74,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -78,15 +92,18 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.CoreLogBuffer
+import com.example.vpn.CoreLogLevel
 import com.example.vpn.CoreVersionInfo
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Lightweight 60fps atmospheric digital hex-rain backdrop for the cyber profile vault.
- * Uses pure geometric glow pulses & cascading data packets so it stays silky smooth on all devices.
+ * Calm OLED-first Modern Security Console backdrop with subtle low-alpha
+ * blueprint grid ticks near screen edges only (zero idle animations or clutter).
  */
 @Composable
 fun MatrixGlyphRainBackdrop(
@@ -94,121 +111,78 @@ fun MatrixGlyphRainBackdrop(
     secondaryColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val tick = 0.35f
-
-    val columns = remember {
-        listOf(
-            RainStream(0.06f, 0.0f, 1.0f, 0.24f, 6),
-            RainStream(0.14f, 0.42f, 1.3f, 0.19f, 5),
-            RainStream(0.24f, 0.18f, 0.85f, 0.28f, 7),
-            RainStream(0.35f, 0.65f, 1.15f, 0.21f, 5),
-            RainStream(0.48f, 0.08f, 1.5f, 0.17f, 4),
-            RainStream(0.59f, 0.51f, 0.9f, 0.26f, 6),
-            RainStream(0.71f, 0.29f, 1.25f, 0.22f, 5),
-            RainStream(0.81f, 0.77f, 1.05f, 0.25f, 7),
-            RainStream(0.92f, 0.35f, 1.4f, 0.20f, 5)
-        )
-    }
-
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-
-        // Subtle atmospheric tactical grid lines
-        val gridSpacing = 38.dp.toPx()
-        val gridColor = accentColor.copy(alpha = 0.045f)
-        var gx = 0f
-        while (gx < w) {
-            drawLine(gridColor, Offset(gx, 0f), Offset(gx, h), strokeWidth = 0.7.dp.toPx())
-            gx += gridSpacing
-        }
-        var gy = 0f
-        while (gy < h) {
-            drawLine(gridColor, Offset(0f, gy), Offset(w, gy), strokeWidth = 0.7.dp.toPx())
-            gy += gridSpacing
-        }
-
-        // Top ambient holographic spotlight
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = 0.18f),
-                    secondaryColor.copy(alpha = 0.06f),
-                    Color.Transparent
-                ),
-                center = Offset(w * 0.5f, h * 0.14f),
-                radius = w * 0.78f
-            ),
-            radius = w * 0.78f,
-            center = Offset(w * 0.5f, h * 0.14f)
-        )
-
-        // Cascading digital packet streams
-        columns.forEachIndexed { idx, stream ->
-            val x = w * stream.xFraction
-            val progress = (stream.offset + tick * stream.speed) % 1f
-            val headY = (progress * (1f + stream.length)) * h - (stream.length * h * 0.25f)
-            val tailH = h * stream.length
-            val colColor = if (idx % 2 == 0) accentColor else secondaryColor
-
-            // Trail beam
-            drawLine(
-                brush = Brush.verticalGradient(
+    Spacer(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val spacing = 36.dp.toPx()
+                val topEdgeH = (h * 0.22f).coerceAtLeast(1f)
+                val bottomEdgeStart = h * 0.80f
+                val gridLineColor = Color.White.copy(alpha = 0.032f)
+                val accentGlow = Brush.radialGradient(
                     colors = listOf(
-                        Color.Transparent,
-                        colColor.copy(alpha = 0.08f),
-                        colColor.copy(alpha = 0.28f)
+                        accentColor.copy(alpha = 0.10f),
+                        secondaryColor.copy(alpha = 0.02f),
+                        Color.Transparent
                     ),
-                    startY = headY - tailH,
-                    endY = headY
-                ),
-                start = Offset(x, headY - tailH),
-                end = Offset(x, headY),
-                strokeWidth = 1.4.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+                    center = Offset(w * 0.5f, h * 0.06f),
+                    radius = w * 0.85f
+                )
+                onDrawBehind {
+                    drawRect(brush = accentGlow)
 
-            // Segmented encrypted bit ticks along trail
-            for (bit in 0 until stream.bits) {
-                val frac = bit.toFloat() / stream.bits
-                val by = headY - frac * tailH * 0.85f
-                if (by in -10f..(h + 10f)) {
-                    val alpha = (1f - frac) * 0.42f
-                    val bw = if ((bit + idx) % 3 == 0) 6.dp.toPx() else 3.5.dp.toPx()
-                    drawLine(
-                        color = colColor.copy(alpha = alpha),
-                        start = Offset(x - bw / 2f, by),
-                        end = Offset(x + bw / 2f, by),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
+                    // Subtle blueprint grid strictly near top edge
+                    var gx = 0f
+                    while (gx <= w) {
+                        drawLine(
+                            color = gridLineColor,
+                            start = Offset(gx, 0f),
+                            end = Offset(gx, topEdgeH),
+                            strokeWidth = 0.6.dp.toPx()
+                        )
+                        gx += spacing
+                    }
+                    var gy = spacing
+                    while (gy <= topEdgeH) {
+                        val fade = (1f - (gy / topEdgeH)).coerceIn(0f, 1f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.035f * fade),
+                            start = Offset(0f, gy),
+                            end = Offset(w, gy),
+                            strokeWidth = 0.6.dp.toPx()
+                        )
+                        gy += spacing
+                    }
+
+                    // Subtle blueprint grid strictly near bottom edge
+                    val bottomH = (h - bottomEdgeStart).coerceAtLeast(1f)
+                    var bx = 0f
+                    while (bx <= w) {
+                        drawLine(
+                            color = gridLineColor,
+                            start = Offset(bx, bottomEdgeStart),
+                            end = Offset(bx, h),
+                            strokeWidth = 0.6.dp.toPx()
+                        )
+                        bx += spacing
+                    }
+                    var by = bottomEdgeStart
+                    while (by <= h) {
+                        val fade = ((by - bottomEdgeStart) / bottomH).coerceIn(0f, 1f)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.028f * fade),
+                            start = Offset(0f, by),
+                            end = Offset(w, by),
+                            strokeWidth = 0.6.dp.toPx()
+                        )
+                        by += spacing
+                    }
                 }
             }
-
-            // Glowing packet head
-            if (headY in 0f..h) {
-                drawCircle(
-                    color = colColor.copy(alpha = 0.30f),
-                    radius = 5.5.dp.toPx(),
-                    center = Offset(x, headY)
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.85f),
-                    radius = 1.6.dp.toPx(),
-                    center = Offset(x, headY)
-                )
-            }
-        }
-    }
+    )
 }
-
-private data class RainStream(
-    val xFraction: Float,
-    val offset: Float,
-    val speed: Float,
-    val length: Float,
-    val bits: Int
-)
 
 /**
  * Draws crisp aerospace / cybersecurity targeting corner brackets around a card.
@@ -424,7 +398,7 @@ fun HolographicBadgeCard(
                         color = AppleTextPrimary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             }
@@ -533,7 +507,7 @@ fun HolographicBadgeCard(
                     color = AppleTextPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Black,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     letterSpacing = 2.sp
                 )
                 Spacer(modifier = Modifier.height(3.dp))
@@ -542,7 +516,7 @@ fun HolographicBadgeCard(
                     color = paletteColors.secondaryAccent,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = HivaMonoFontFamily,
                     letterSpacing = 0.8.sp
                 )
             }
@@ -586,7 +560,7 @@ fun HolographicBadgeCard(
                         color = if (isFingerprintCopied) AppleGreen else AppleTextPrimary,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -621,34 +595,23 @@ fun LiveOpsTerminalCard(
     onRescan: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
+    var showCoreLogs by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
+    val liveLogs by CoreLogBuffer.entries.collectAsState()
+    var frozenLogs by remember { mutableStateOf(liveLogs) }
+    if (!isPaused) {
+        frozenLogs = liveLogs
+    }
     var scanCycle by remember { mutableIntStateOf(0) }
-    var visibleChars by remember(lines, scanCycle) { mutableIntStateOf(0) }
-    var cursorVisible by remember { mutableStateOf(true) }
-
     val fullText = remember(lines) { lines.joinToString("\n") }
-
-    LaunchedEffect(fullText, scanCycle) {
-        visibleChars = 0
-        cursorVisible = true
-        val step = 4
-        while (visibleChars < fullText.length) {
-            visibleChars = (visibleChars + step).coerceAtMost(fullText.length)
-            delay(18L)
-        }
-        cursorVisible = false
-    }
-
-    val shown = remember(fullText, visibleChars) {
-        fullText.take(visibleChars)
-    }
-
-    val statusTint = if (isTunnelLive) AppleGreen else AppleTeal
+    val statusTint = if (isTunnelLive) AppleGreen else paletteColors.accent
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF05080D),
+        color = paletteColors.background,
         modifier = modifier
             .fillMaxWidth()
             .border(
@@ -658,12 +621,11 @@ fun LiveOpsTerminalCard(
             )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Terminal window title bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White.copy(alpha = 0.04f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -671,77 +633,272 @@ fun LiveOpsTerminalCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppleRed.copy(alpha = 0.85f)))
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppleOrange.copy(alpha = 0.85f)))
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(AppleGreen.copy(alpha = 0.85f)))
-                    Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Rounded.Terminal,
                         contentDescription = null,
                         tint = statusTint,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "وضعیت زنده هسته",
-                        color = AppleTextSecondary,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium
+                        text = "کنسول هسته",
+                        color = AppleTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                // Tappable replay / rescan chip with >=48dp interactive target
-                val rescanInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(statusTint.copy(alpha = 0.14f))
-                        .clickable(
-                            interactionSource = rescanInteraction,
-                            indication = ripple(color = statusTint.copy(alpha = 0.25f)),
-                            onClick = {
-                                haptics.tick()
-                                scanCycle++
-                                onRescan()
-                            }
-                        )
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                        .testTag("profile_terminal_rescan"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "اسکن مجدد",
-                        tint = statusTint,
-                        modifier = Modifier.size(12.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ConsoleTabPill(
+                        label = "وضعیت",
+                        selected = !showCoreLogs,
+                        accent = statusTint,
+                        onClick = {
+                            haptics.tick()
+                            showCoreLogs = false
+                        },
+                        testTag = "console_tab_status"
                     )
-                    Text(
-                        text = "SCAN",
-                        color = statusTint,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                    ConsoleTabPill(
+                        label = "لاگ (${liveLogs.size})",
+                        selected = showCoreLogs,
+                        accent = statusTint,
+                        onClick = {
+                            haptics.tick()
+                            showCoreLogs = true
+                        },
+                        testTag = "console_tab_logs"
                     )
                 }
             }
 
-            // Console body
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Text(
-                    text = shown + if (cursorVisible) " █" else "  ",
-                    color = AppleGreen,
-                    fontSize = 11.sp,
-                    lineHeight = 18.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium
-                )
+            if (!showCoreLogs) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = fullText,
+                        color = if (isTunnelLive) AppleGreen else AppleTextPrimary,
+                        fontSize = 11.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = HivaMonoFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                        textAlign = TextAlign.Left,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        val rescanInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(statusTint.copy(alpha = 0.14f))
+                                .clickable(
+                                    interactionSource = rescanInteraction,
+                                    indication = ripple(color = statusTint.copy(alpha = 0.25f)),
+                                    onClick = {
+                                        haptics.tick()
+                                        scanCycle++
+                                        onRescan()
+                                    }
+                                )
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                .testTag("profile_terminal_rescan"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "بروزرسانی وضعیت",
+                                tint = statusTint,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "بروزرسانی",
+                                color = statusTint,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            } else {
+                val displayedLogs = frozenLogs.takeLast(60).asReversed()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isPaused) "متوقف‌شده" else "دریافت زنده",
+                            color = if (isPaused) AppleOrange else AppleTextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            ConsoleActionIcon(
+                                icon = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = if (isPaused) "ادامه لاگ" else "توقف لاگ",
+                                tint = if (isPaused) AppleGreen else AppleTextSecondary,
+                                onClick = {
+                                    haptics.tick()
+                                    isPaused = !isPaused
+                                    if (!isPaused) frozenLogs = liveLogs
+                                },
+                                testTag = "console_logs_pause"
+                            )
+                            ConsoleActionIcon(
+                                icon = Icons.Rounded.ContentCopy,
+                                contentDescription = "کپی لاگ هسته",
+                                tint = AppleTextSecondary,
+                                onClick = {
+                                    val text = CoreLogBuffer.exportText()
+                                    if (text.isNotEmpty()) {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("Hiva Core Logs", text))
+                                        Toast.makeText(context, "لاگ هسته کپی شد", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "لاگی برای کپی وجود ندارد", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                testTag = "console_logs_copy"
+                            )
+                            ConsoleActionIcon(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = "پاک‌سازی لاگ",
+                                tint = AppleRed,
+                                onClick = {
+                                    haptics.confirm()
+                                    CoreLogBuffer.clear()
+                                    frozenLogs = emptyList()
+                                },
+                                testTag = "console_logs_clear"
+                            )
+                        }
+                    }
+
+                    if (displayedLogs.isEmpty()) {
+                        Text(
+                            text = "هنوز رویدادی از هسته ثبت نشده است.",
+                            color = AppleTextTertiary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(176.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            displayedLogs.forEach { entry ->
+                                val levelColor = when (entry.level) {
+                                    CoreLogLevel.OK -> AppleGreen
+                                    CoreLogLevel.WARN -> AppleOrange
+                                    CoreLogLevel.ERROR -> AppleRed
+                                    CoreLogLevel.INFO -> AppleTeal
+                                }
+                                Text(
+                                    text = "${entry.formattedTime} [${entry.tag}] ${entry.message}",
+                                    color = levelColor,
+                                    fontSize = 10.sp,
+                                    lineHeight = 15.sp,
+                                    fontFamily = HivaMonoFontFamily,
+                                    style = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                                    textAlign = TextAlign.Left,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ConsoleTabPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+            .border(
+                width = 0.6.dp,
+                color = if (selected) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
+                shape = CircleShape
+            )
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = accent.copy(alpha = 0.25f)),
+                onClick = onClick
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) accent else AppleTextSecondary,
+            fontSize = 9.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ConsoleActionIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = tint.copy(alpha = 0.25f)),
+                onClick = onClick
+            )
+            .padding(6.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
     }
 }
 
@@ -770,7 +927,7 @@ fun CyberBentoStatTile(
             color = accent,
             fontSize = 14.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

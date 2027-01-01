@@ -42,7 +42,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaFontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -264,7 +265,7 @@ fun InteractiveLatencySparkline(
                 color = if (activePoint != null) accent else AppleTextSecondary,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                fontFamily = if (activePoint != null) FontFamily.Monospace else FontFamily.Default
+                fontFamily = if (activePoint != null) HivaMonoFontFamily else HivaFontFamily
             )
         }
 
@@ -408,7 +409,7 @@ fun InteractiveLatencySparkline(
                             color = accent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
                 }
@@ -424,7 +425,7 @@ fun InteractiveLatencySparkline(
                 text = "سریع‌ترین: ${safePoints.first().pingMs} ms",
                 color = AppleGreen,
                 fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
+                fontFamily = HivaMonoFontFamily
             )
             Text(
                 text = "${safePoints.size} نود سالم",
@@ -435,7 +436,7 @@ fun InteractiveLatencySparkline(
                 text = "کندترین: ${safePoints.last().pingMs} ms",
                 color = AppleOrange,
                 fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
+                fontFamily = HivaMonoFontFamily
             )
         }
     }

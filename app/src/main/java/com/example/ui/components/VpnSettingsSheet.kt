@@ -55,7 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -194,7 +194,7 @@ fun VpnSettingsSheetOverlay(
                                         text = "${CoreVersionInfo.displayVersion()} • ${settings.engineSummary} • MTU ${settings.effectiveMtu}",
                                         color = AppleTextSecondary,
                                         fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace
+                                        fontFamily = HivaMonoFontFamily
                                     )
                                 }
                             }
@@ -325,7 +325,7 @@ fun VpnSettingsSheetOverlay(
                                                 color = if (selected) AppleOrange else AppleTextPrimary,
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                fontFamily = FontFamily.Monospace
+                                                fontFamily = HivaMonoFontFamily
                                             )
                                         }
                                     }
@@ -425,7 +425,7 @@ fun VpnSettingsSheetOverlay(
                                                     text = "نام کاربری: ${settings.lanProxyUser}  |  رمز: ${settings.lanProxyPass.ifBlank { "تنظیم‌نشده" }}  |  پورت: ${settings.effectiveLanPort}",
                                                     color = AppleTextPrimary,
                                                     fontSize = 10.5.sp,
-                                                    fontFamily = FontFamily.Monospace
+                                                    fontFamily = HivaMonoFontFamily
                                                 )
                                                 LuxuryOutlinedButton(
                                                     text = "تولید رمز و پورت جدید",
@@ -637,7 +637,7 @@ fun VpnSettingsSheetOverlay(
                                                 color = if (selected) AppleTeal else AppleTextPrimary,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontFamily = FontFamily.Monospace
+                                                fontFamily = HivaMonoFontFamily
                                             )
                                         }
                                     }

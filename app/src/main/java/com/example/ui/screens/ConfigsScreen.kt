@@ -57,7 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -478,11 +478,11 @@ fun ConfigsScreen(
                                 .background(if (filteredConfigs.isNotEmpty()) AppleTeal else AppleTextTertiary)
                         )
                         Text(
-                            text = "NODE MATRIX",
+                            text = "فهرست نودها",
                             color = AppleTeal,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             letterSpacing = 0.9.sp
                         )
                         Text(
@@ -718,11 +718,11 @@ private fun EmptyConfigsState(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = if (hasAnyConfigs) "NO MATCHING NODES" else "MATRIX EMPTY // STANDBY",
+                text = if (hasAnyConfigs) "نود مطابقی یافت نشد" else "فهرست نودها خالی است",
                 color = paletteColors.accent,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = HivaMonoFontFamily,
                 letterSpacing = 1.sp
             )
             Spacer(modifier = Modifier.height(6.dp))

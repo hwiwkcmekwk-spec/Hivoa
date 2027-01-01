@@ -37,7 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,11 +111,11 @@ fun AppTopBar(
                         )
                     }
                     Text(
-                        text = if (isTesting) "SCAN // ACTIVE" else "CLUSTER // LIVE",
+                        text = if (isTesting) "در حال تست" else "فهرست نودها",
                         color = liveAccent,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.9.sp
                     )
                 }
@@ -171,7 +171,7 @@ fun AppTopBar(
                         color = if (!myIpInfo?.ip.isNullOrBlank()) AppleTextPrimary else AppleTextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -261,7 +261,7 @@ fun AppTopBar(
                                 color = AppleTextPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                         IconButton(

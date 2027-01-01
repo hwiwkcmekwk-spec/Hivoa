@@ -65,7 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -224,7 +224,7 @@ fun ExtractorScreen(
                                 color = if (isExtracting) AppleTeal else AppleGreen,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                     }
@@ -290,11 +290,11 @@ fun ExtractorScreen(
                             ) {
                                 BreathingStatusDot(color = AppleGreen, size = 6.dp)
                                 Text(
-                                    text = "VAULT // PERSISTENT",
+                                    text = "ذخیره‌سازی ماندگار",
                                     color = AppleGreen,
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     letterSpacing = 0.7.sp
                                 )
                             }
@@ -389,7 +389,7 @@ fun ExtractorScreen(
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = HivaMonoFontFamily
                                 )
                             }
                             Column(
@@ -397,11 +397,11 @@ fun ExtractorScreen(
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = "SUBSCRIPTION // QUOTA",
+                                    text = "سهمیه اشتراک",
                                     color = ringColor,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Black,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     letterSpacing = 0.7.sp
                                 )
                                 Text(
@@ -426,7 +426,7 @@ fun ExtractorScreen(
                                     },
                                     color = AppleTextSecondary,
                                     fontSize = 10.5.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -461,11 +461,11 @@ fun ExtractorScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
-                        text = "MIRROR MATRIX • مخازن ابری ضدتحریم",
+                        text = "مخازن ابری اشتراک",
                         color = AppleTextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.6.sp,
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
@@ -535,7 +535,7 @@ fun ExtractorScreen(
                                                         color = stateColor,
                                                         fontSize = 8.5.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        fontFamily = FontFamily.Monospace
+                                                        fontFamily = HivaMonoFontFamily
                                                     )
                                                 }
                                             }
@@ -700,7 +700,7 @@ fun ExtractorScreen(
                         color = AppleTextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.6.sp,
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
@@ -831,7 +831,7 @@ fun ExtractorScreen(
                         color = AppleTextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.6.sp,
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )

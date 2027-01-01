@@ -52,7 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,9 +86,11 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
-import com.example.ui.theme.GeminiPurple
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaTheme
 import com.example.util.OperatorUtils
+import com.example.vpn.VpnConnectionState
+import com.example.vpn.VpnTelemetry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -111,6 +113,7 @@ import kotlin.math.abs
 @Composable
 fun NetworkDiagnosticScreen(
     viewModel: ConfigHubViewModel,
+    telemetry: VpnTelemetry = VpnTelemetry(),
     modifier: Modifier = Modifier
 ) {
     val paletteColors = HivaTheme.colors
@@ -146,7 +149,6 @@ fun NetworkDiagnosticScreen(
     val goodCount = aliveConfigs.count { it.pingMs in 251..500 }
     val mediumCount = aliveConfigs.count { it.pingMs in 501..999 }
     val deadCount = configs.count { !it.isAlive && it.lastTestedMs > 0 }
-    val geminiCount = configs.count { it.geminiStatus == GeminiStatus.SUPPORTED }
 
     val sparklinePoints = remember(aliveConfigs) {
         aliveConfigs.map { cfg ->
@@ -287,23 +289,23 @@ fun NetworkDiagnosticScreen(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "SOC // LAB",
+                                text = "آزمایشگاه شبکه",
                                 color = AppleTeal,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                     }
                 }
             }
 
-            // Section 1: Tactical SOC Sonar Radar
+            // Section 1: Tactical Geo-Azimuth Radar (real bearings only)
             item {
                 SocThreatSonarRadar(
                     configs = configs,
                     isScanning = isTestingPing,
-                    geminiCount = geminiCount,
+                    originCountryCode = myIpInfo?.countryCode.orEmpty(),
                     onRunQuickScan = { viewModel.testAllTcpPings() }
                 )
             }
@@ -330,15 +332,66 @@ fun NetworkDiagnosticScreen(
                 }
             }
 
-            // Section 3: Live Operator & Exit IP Vault Card
+            // Section 3: Separate Device Network vs Tunnel Exit (honest loopback probe)
             item {
-                NetworkStatusHeroCard(
-                    myIpInfo = myIpInfo,
-                    onRefresh = {
-                        haptics.tick()
-                        viewModel.fetchMyIp()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    NetworkStatusHeroCard(
+                        myIpInfo = myIpInfo,
+                        onRefresh = {
+                            haptics.tick()
+                            viewModel.fetchMyIp()
+                        }
+                    )
+                    if (telemetry.state == VpnConnectionState.CONNECTED) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = paletteColors.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.7.dp, AppleGreen.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = telemetry.activeFlag.ifBlank { "🌐" },
+                                        fontSize = 24.sp
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "خروجی تونل (از داخل لوپ‌بک)",
+                                            color = AppleGreen,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = telemetry.exitCountryName.ifBlank { "نامشخص" } +
+                                                if (telemetry.exitIp.isNotBlank()) " • ${telemetry.exitIp}" else " • تست‌نشده",
+                                            color = AppleTextPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontFamily = HivaMonoFontFamily
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (telemetry.tunnelLatencyMs > 0L) "${telemetry.tunnelLatencyMs} ms" else "--",
+                                    color = if (telemetry.tunnelLatencyMs > 0L) AppleGreen else AppleTextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = HivaMonoFontFamily
+                                )
+                            }
+                        }
                     }
-                )
+                }
             }
 
             // Section 4: Global DNS Race Arena
@@ -370,7 +423,7 @@ fun NetworkDiagnosticScreen(
                             text = "کل: ${configs.size} سرور",
                             color = AppleTextTertiary,
                             fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
 
@@ -396,43 +449,6 @@ fun NetworkDiagnosticScreen(
                             }
 
                             InteractiveLatencySparkline(points = sparklinePoints)
-
-                            if (geminiCount > 0) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(GeminiPurple.copy(alpha = 0.14f))
-                                        .border(0.5.dp, GeminiPurple.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = GeminiPurple,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "سرورهای سازگار با Gemini AI",
-                                            color = AppleTextPrimary,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    Text(
-                                        text = "$geminiCount سرور",
-                                        color = GeminiPurple,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Default,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -627,7 +643,7 @@ fun NetworkDiagnosticScreen(
                                             color = if (selected) AppleTeal else AppleTextPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = HivaMonoFontFamily,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
                                     }
@@ -697,7 +713,7 @@ fun NetworkDiagnosticScreen(
                                                 color = AppleGreen,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                fontFamily = FontFamily.Monospace,
+                                                fontFamily = HivaMonoFontFamily,
                                                 maxLines = 1
                                             )
                                         }
@@ -859,7 +875,7 @@ private fun NetworkStatusHeroCard(
                                     color = paletteColors.accent,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -945,7 +961,7 @@ private fun DnsQuickChip(
                 text = host.take(10),
                 color = AppleTextTertiary,
                 fontSize = 8.5.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = HivaMonoFontFamily,
                 maxLines = 1
             )
         }
@@ -973,7 +989,7 @@ private fun AppleQualityCell(
             color = color,
             fontSize = 17.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1
         )
         Spacer(modifier = Modifier.height(2.dp))

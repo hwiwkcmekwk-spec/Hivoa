@@ -73,7 +73,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +91,7 @@ import com.example.ui.theme.AppleTeal
 import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
+import com.example.ui.theme.HivaMonoFontFamily
 import com.example.ui.theme.HivaPalette
 import com.example.ui.theme.HivaTheme
 import com.example.ui.theme.HivaThemeStore
@@ -104,7 +104,6 @@ import com.example.vpn.VpnSettings
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.VpnTelemetry
 import kotlinx.coroutines.delay
-import java.security.MessageDigest
 
 /**
  * Dream-grade Cyber-Ops / Zero-Trust Holographic Profile Vault (v3.0).
@@ -348,7 +347,7 @@ fun CommunityProfileScreen(
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 CyberContactRow(
                                     title = "کانال تلگرام",
-                                    subtitle = "OFFICIAL CHANNEL",
+                                    subtitle = "رسمی",
                                     handle = "@By_Hiva",
                                     handleColor = TelegramAppleBlue,
                                     isCopied = copiedKey == "tg_channel",
@@ -380,7 +379,7 @@ fun CommunityProfileScreen(
 
                                 CyberContactRow(
                                     title = "کانال روبیکا",
-                                    subtitle = "MIRROR CHANNEL",
+                                    subtitle = "آینه رسمی",
                                     handle = "@By_Hiva",
                                     handleColor = RubikaAppleGreen,
                                     isCopied = copiedKey == "rubika_channel",
@@ -412,7 +411,7 @@ fun CommunityProfileScreen(
 
                                 CyberContactRow(
                                     title = "ادمین و پشتیبانی",
-                                    subtitle = "ROOT SUPPORT",
+                                    subtitle = "پشتیبانی",
                                     handle = "@HKuRmAnJ",
                                     handleColor = paletteColors.accent,
                                     isCopied = copiedKey == "tg_admin",
@@ -454,12 +453,10 @@ fun CommunityProfileScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = "THEME MATRIX • پالت OLED",
+                                text = "پالت رنگی OLED",
                                 color = AppleTextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                letterSpacing = 0.6.sp
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
 
@@ -551,7 +548,7 @@ fun CommunityProfileScreen(
                         text = "Hiva Config • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $coreVersionLabel",
                         color = AppleTextTertiary,
                         fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.4.sp,
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
@@ -578,10 +575,8 @@ private fun SectionHeaderTag(label: String, accent: Color) {
         Text(
             text = label,
             color = AppleTextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = 0.5.sp
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
@@ -632,8 +627,7 @@ private fun CyberContactRow(
                 Text(
                     text = subtitle,
                     color = AppleTextTertiary,
-                    fontSize = 8.5.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -641,7 +635,7 @@ private fun CyberContactRow(
                 text = handle,
                 color = handleColor,
                 fontSize = 12.5.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = HivaMonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )
@@ -780,12 +774,6 @@ private fun AnimatedRubikaSquircle(
     }
 }
 
-private fun computeShortSha256(seed: String): String {
-    return runCatching {
-        val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
-        digest.take(10).joinToString(":") { "%02X".format(it) }
-    }.getOrDefault("E4:7A:2C:9F:1B:6D:0A:88:3C:5E")
-}
 
 private fun copyHandle(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

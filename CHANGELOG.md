@@ -79,3 +79,34 @@
   - `./gradlew :app:ktlintCheck`: completed (`ignoreFailures = true`), **4,617** baseline formatting lines across main/test/androidTest/kts reports.
   - **Honest limitations**: Official SagerNet `libbox.aar` remains unavailable in this container (`net.clever-vpn:libbox-android:2.1.6` still in use); GPU idle frame timings and Macrobenchmark baseline profile generation cannot run without a real device/emulator; signed release APK requires configuring GitHub Secrets in CI.
 
+### Phase 3: Modern Security Console Visual Redesign (§§3.0–3.5)
+- **Bundled typography & OLED design system**:
+  - Installed local static TTF fonts via `font-util` (`app/src/main/res/font/vazirmatn.ttf` and `jetbrains_mono.ttf`; zero runtime downloads, API 24–36 safe).
+  - Updated `Type.kt`, `Color.kt`, `PaletteTheme.kt`, and `Theme.kt` with full `HivaTypography` (`tnum` tabular numerals), `HivaShapes` (8/12/16/20/24dp), WCAG AA ≥ 4.5:1 label hierarchy, and 3 single-accent OLED palettes (`SAPPHIRE`, `TERMINAL_EMERALD`, `TITANIUM_MONO`) with stepped surface elevation and hairline borders.
+  - Replaced all `FontFamily.Monospace` usages across 20+ UI files with `HivaMonoFontFamily` (and `FontFamily.Default` in `LivePingSparkline` with `HivaFontFamily`).
+  - Added `rememberReduceMotion()` in `HapticMotion.kt` respecting `Settings.Global.ANIMATOR_DURATION_SCALE == 0f`.
+- **Calm backdrop, boot splash & hero orb**:
+  - Upgraded `LaunchSplash2027` to a ≤ 750ms security console boot screen showing 3 real boot lines (`CoreVersionInfo.displayVersion()`, `VpnStateHolder.telemetry.value.state`, ready).
+  - Replaced falling Matrix rain (`RainStream`) in `MatrixGlyphRainBackdrop` with a static cached (`drawWithCache`) low-alpha blueprint edge grid strictly near top/bottom screen edges.
+  - Added state-based Material 3 Expressive corner morphing (`animateDpAsState`) to `VpnOrbHero` (circle → rounded square → squircle → sharper warning edges) honoring reduce-motion.
+- **Honest geo-azimuth radar, globe & diagnostics split**:
+  - Added shared `GeoCoords.kt` country-centroid table (excluding `CDN`/`XX`) with `bearingDegrees` and `haversineKm`.
+  - Replaced `hashCode()` pseudo-random angles in `SocThreatSonarRadar` with real geodesic azimuth bearings from user's detected country; replaced per-node `GEMINI` count with real `DEAD` count.
+  - Refactored `InteractiveWireframeGlobe` to reuse `GeoCoords` and removed the hardcoded Tehran (`IR`) origin fallback.
+  - Updated `NetworkDiagnosticScreen` to accept `telemetry` and render a dedicated **خروجی تونل (از داخل لوپ‌بک)** card when connected (showing real exit IP/country and `tunnelLatencyMs`), separate from device network info.
+- **Core logs console, RTL polish & cleanup**:
+  - Upgraded `LiveOpsTerminalCard` (`CyberProfileVisuals.kt`) to a segmented **وضعیت / لاگ (N)** console backed by real `CoreLogBuffer.entries` with Pause/Resume, Copy, and Clear controls (removed idle typewriter loop and blinking cursor).
+  - Deleted dead `computeShortSha256` helper with hardcoded fallback from `CommunityProfileScreen.kt` and unused `geminiCount` from `NetworkDiagnosticScreen.kt`.
+  - Replaced remaining English slash-jargon labels (`SHIELD // READY`, `SOC // LAB`, `ROUTE // ...`, `VAULT // PERSISTENT`, `SUBSCRIPTION // QUOTA`, `NODE MATRIX`, `CYBER OPS SUITE // 2026–2027`, etc.) with clean Persian labels across all screens and sheets.
+  - Fixed RTL BiDi mirroring on numeric telemetry strings (`0 B/s`, `2 / 3`, `142 ms`) and console status/log blocks via explicit `TextDirection.Ltr`.
+- **Documentation & visual verification**:
+  - Created `/DESIGN.md` documenting all OLED palette tokens, typography, shapes, screen layouts, and the full list of non-real UI elements removed across Phases 1–3.
+  - Expanded `HivaScreenshotTest.kt` to capture **15 Roborazzi screenshots** (5 screens × 3 palettes) under `app/src/test/screenshots/` (and removed stale `greeting.png`).
+  - **Verification results**:
+    - `compile_applet`: **succeeded**.
+    - `./gradlew :app:testDebugUnitTest`: **41/41 passed** (`ConfigParserTest` 6, `CountryDetectionTest` 4, `HivaScreenshotTest` 15, `Phase1SecurityAndUtilsTest` 4, `SingBoxConfigBuilderTest` 12).
+    - `./gradlew :app:recordRoborazziDebug --tests "com.example.HivaScreenshotTest"`: **15/15 PNGs generated** (`home_*`, `configs_*`, `extractor_*`, `diagnostics_*`, `profile_*` across `sapphire`, `terminal_emerald`, `titanium_mono`).
+  - **Honest limitations**:
+    - Official SagerNet `libbox.aar` remains unavailable in this container (`net.clever-vpn:libbox-android:2.1.6` temporarily retained).
+    - `font-util` bundles static single-weight TTFs (`fvar: False`, `tnum: False`); higher weights use Android synthetic bold.
+    - No real device/emulator GPU profiler is available in this container; signed release APK requires CI secrets.

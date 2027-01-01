@@ -51,7 +51,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.HivaMonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -247,14 +247,14 @@ fun ClusterHealthHeroCard(
                     BreathingStatusDot(color = statusColor, size = 7.dp, isActive = isClusterActive)
                     Text(
                         text = when {
-                            isExtracting -> "HARVEST // SYNCING"
-                            isTesting -> "SONAR // PROBING"
-                            else -> "CLUSTER // PROXY_MATRIX"
+                            isExtracting -> "در حال همگام‌سازی"
+                            isTesting -> "در حال تست پینگ"
+                            else -> "خلاصه نودها"
                         },
                         color = statusColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = HivaMonoFontFamily,
                         letterSpacing = 0.9.sp
                     )
                 }
@@ -271,7 +271,7 @@ fun ClusterHealthHeroCard(
                         color = if (alive > 0) statusColor else AppleTextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = HivaMonoFontFamily
                     )
                 }
             }
@@ -360,7 +360,7 @@ fun ClusterHealthHeroCard(
                             color = AppleTextPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Black,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             maxLines = 1
                         )
                         Text(
@@ -440,7 +440,7 @@ fun ClusterHealthHeroCard(
                                     text = "${seg.label} ${seg.count}",
                                     color = AppleTextSecondary,
                                     fontSize = 9.5.sp,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = HivaMonoFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
                                 )
@@ -531,7 +531,7 @@ private fun ClusterKpiTile(
             color = accent,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Black,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = HivaMonoFontFamily,
             maxLines = 1
         )
         Text(
@@ -609,7 +609,7 @@ fun LiveTunnelActiveStrip(
                             color = accent,
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = HivaMonoFontFamily,
                             letterSpacing = 0.7.sp
                         )
                         if (isConnected && telemetry.tunnelLatencyMs > 0) {
@@ -617,7 +617,7 @@ fun LiveTunnelActiveStrip(
                                 text = "• ${telemetry.tunnelLatencyMs}ms",
                                 color = AppleTextSecondary,
                                 fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = HivaMonoFontFamily
                             )
                         }
                     }
@@ -650,7 +650,7 @@ fun LiveTunnelActiveStrip(
                             color = AppleTextPrimary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
                     Row(
@@ -667,7 +667,7 @@ fun LiveTunnelActiveStrip(
                             text = VpnStateHolder.formatRate(telemetry.uplinkBytesPerSec),
                             color = AppleTextTertiary,
                             fontSize = 9.5.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = HivaMonoFontFamily
                         )
                     }
                 }
