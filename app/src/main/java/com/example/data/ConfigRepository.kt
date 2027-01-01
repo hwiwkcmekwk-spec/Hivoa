@@ -3,9 +3,14 @@ package com.example.data
 import com.example.model.GeminiStatus
 import com.example.model.PingStatus
 import com.example.model.ProxyConfig
+import com.example.network.AppError
+import com.example.network.AppResult
 import com.example.network.IpGeoResolver
 import com.example.network.PingTester
+import com.example.network.RetryPolicy
+import com.example.network.withExponentialBackoff
 import com.example.parser.ConfigParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -16,6 +21,10 @@ import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -202,53 +211,136 @@ object ConfigRepository {
         return candidates.distinct()
     }
 
+    data class FetchedSubscription(
+        val configs: List<ProxyConfig>,
+        val usedMirror: Boolean,
+        val meta: SubscriptionMeta?
+    )
+
+    private const val MAX_SUBSCRIPTION_BYTES = 4 * 1024 * 1024 // 4 MB safety cap against OOM
+
+    private fun readBoundedUtf8(body: okhttp3.ResponseBody?, maxBytes: Int = MAX_SUBSCRIPTION_BYTES): String {
+        if (body == null) return ""
+        val declared = body.contentLength()
+        if (declared > maxBytes) {
+            throw IOException("Subscription exceeds ${maxBytes / (1024 * 1024)}MB safety limit")
+        }
+        val stream = body.byteStream()
+        val buffer = ByteArray(8 * 1024)
+        val out = ByteArrayOutputStream(minOf(declared.toInt().coerceAtLeast(1024), 64 * 1024))
+        var total = 0
+        while (true) {
+            val read = stream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IOException("Subscription stream exceeded ${maxBytes / (1024 * 1024)}MB limit")
+            }
+            out.write(buffer, 0, read)
+        }
+        return String(out.toByteArray(), StandardCharsets.UTF_8)
+    }
+
+    /**
+     * Fetches configs from a URL trying multiple CDN mirrors with bounded body reading,
+     * typed [AppResult] classification, and exponential backoff for transient 429/5xx/network errors.
+     * Non-retryable HTTP errors (404/401/403) fail fast to the next CDN mirror.
+     */
+    suspend fun fetchFromUrlResult(
+        url: String,
+        maxNodes: Int = 250,
+        retryPolicy: RetryPolicy = RetryPolicy(maxAttempts = 2, initialDelayMs = 300L, maxDelayMs = 1800L)
+    ): AppResult<FetchedSubscription> = withContext(Dispatchers.IO) {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            return@withContext AppResult.Failure(
+                AppError.InvalidConfigError(cleanUrl, "آدرس باید با https:// یا http:// شروع شود")
+            )
+        }
+
+        val candidateUrls = buildCandidateUrls(cleanUrl)
+        var lastError: AppError? = null
+
+        candidateUrls.forEachIndexed { idx, candidate ->
+            val attemptResult = withExponentialBackoff(policy = retryPolicy) {
+                val request = Request.Builder()
+                    .url(candidate)
+                    .header("User-Agent", "v2rayNG/1.9.16 (Android 15; HivaConfig/2027)")
+                    .header("Accept", "text/plain,*/*")
+                    .header("Cache-Control", "no-cache")
+                    .build()
+
+                try {
+                    httpClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            return@withExponentialBackoff AppResult.Failure(
+                                AppError.HttpError(
+                                    code = response.code,
+                                    url = candidate,
+                                    bodySnippet = response.message.orEmpty().take(80)
+                                )
+                            )
+                        }
+                        val titleHeader = response.header("profile-title").orEmpty()
+                        val meta = SubscriptionMeta.parseHeader(
+                            response.header("subscription-userinfo"),
+                            title = titleHeader.removePrefix("base64:").take(40)
+                        )
+                        val body = readBoundedUtf8(response.body)
+                        if (body.isBlank()) {
+                            return@withExponentialBackoff AppResult.Failure(
+                                AppError.InvalidConfigError(candidate, "پاسخ خالی از منبع")
+                            )
+                        }
+                        val parsed = runCatching { ConfigParser.parseContent(body) }.getOrElse { parseErr ->
+                            return@withExponentialBackoff AppResult.Failure(
+                                AppError.InvalidConfigError(candidate, parseErr.message ?: "خطای پارس")
+                            )
+                        }
+                        if (parsed.isEmpty()) {
+                            return@withExponentialBackoff AppResult.Failure(
+                                AppError.InvalidConfigError(candidate, "هیچ کانفیگ معتبری در خروجی JSON/Base64 نبود")
+                            )
+                        }
+                        val limited = if (parsed.size > maxNodes) parsed.take(maxNodes) else parsed
+                        AppResult.Success(
+                            FetchedSubscription(
+                                configs = limited,
+                                usedMirror = idx > 0,
+                                meta = meta
+                            )
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: SocketTimeoutException) {
+                    AppResult.Failure(AppError.TimeoutError(timeoutMs = 12_000L, url = candidate))
+                } catch (io: IOException) {
+                    AppResult.Failure(AppError.NetworkError(message = io.message ?: "خطای ارتباط با سرور", cause = io))
+                }
+            }
+
+            if (attemptResult is AppResult.Success) {
+                return@withContext attemptResult
+            }
+            lastError = attemptResult.errorOrNull()
+        }
+
+        AppResult.Failure(lastError ?: AppError.NetworkError("خطا در برقراری ارتباط با منبع"))
+    }
+
     /**
      * Fetches configs from a URL trying multiple CDN mirrors with proper response closing.
      */
     suspend fun fetchFromUrl(url: String, maxNodes: Int = 250): List<ProxyConfig> =
         fetchFromUrlDetailed(url, maxNodes).first
 
-    suspend fun fetchFromUrlWithMeta(url: String, maxNodes: Int = 250): Triple<List<ProxyConfig>, Boolean, SubscriptionMeta?> =
-        withContext(Dispatchers.IO) {
-            val cleanUrl = url.trim()
-            val candidateUrls = buildCandidateUrls(cleanUrl)
-            var lastException: Exception? = null
-
-            candidateUrls.forEachIndexed { idx, candidate ->
-                try {
-                    val request = Request.Builder()
-                        .url(candidate)
-                        .header("User-Agent", "v2rayNG/1.9.16 (Android 15; HivaConfig/2027)")
-                        .header("Accept", "text/plain,*/*")
-                        .header("Cache-Control", "no-cache")
-                        .build()
-
-                    httpClient.newCall(request).execute().use { response ->
-                        if (response.isSuccessful) {
-                            val titleHeader = response.header("profile-title").orEmpty()
-                            val meta = SubscriptionMeta.parseHeader(
-                                response.header("subscription-userinfo"),
-                                title = titleHeader.removePrefix("base64:").take(40)
-                            )
-                            val body = response.body?.string() ?: ""
-                            if (body.isNotBlank()) {
-                                val parsed = ConfigParser.parseContent(body)
-                                if (parsed.isNotEmpty()) {
-                                    val limited = if (parsed.size > maxNodes) parsed.take(maxNodes) else parsed
-                                    return@withContext Triple(limited, idx > 0, meta)
-                                }
-                            }
-                        } else {
-                            lastException = Exception("HTTP ${response.code}")
-                        }
-                    }
-                } catch (e: Exception) {
-                    lastException = e
-                }
-            }
-
-            throw lastException ?: Exception("خطا در برقراری ارتباط با منبع")
+    suspend fun fetchFromUrlWithMeta(url: String, maxNodes: Int = 250): Triple<List<ProxyConfig>, Boolean, SubscriptionMeta?> {
+        return when (val result = fetchFromUrlResult(url, maxNodes)) {
+            is AppResult.Success -> Triple(result.data.configs, result.data.usedMirror, result.data.meta)
+            is AppResult.Failure -> throw result.error.toException()
         }
+    }
 
     suspend fun fetchFromUrlDetailed(url: String, maxNodes: Int = 250): Pair<List<ProxyConfig>, Boolean> {
         val (nodes, usedMirror, _) = fetchFromUrlWithMeta(url, maxNodes)

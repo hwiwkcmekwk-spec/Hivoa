@@ -21,7 +21,9 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SNIHostName
@@ -53,9 +55,16 @@ data class PingResult(
  */
 object PingTester {
 
-    private val dnsExecutor = Executors.newCachedThreadPool { runnable ->
+    // Bounded pool prevents zombie thread storms when scanning hundreds of dead domains
+    private val dnsExecutor = ThreadPoolExecutor(
+        4,
+        16,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(128)
+    ) { runnable ->
         Thread(runnable, "hiva-dns-worker").apply { isDaemon = true }
-    }
+    }.apply { allowCoreThreadTimeOut(true) }
 
     private val geminiRestrictedCountries = setOf(
         "IR", "RU", "CN", "HK", "KP", "SY", "CU", "BY", "MO"
@@ -84,7 +93,11 @@ object PingTester {
      */
     private fun resolveHostBounded(host: String, timeoutMs: Long = 2000L): InetAddress {
         val clean = host.trim().trimStart('[').trimEnd(']')
-        val future = dnsExecutor.submit<InetAddress> { InetAddress.getByName(clean) }
+        val future = try {
+            dnsExecutor.submit<InetAddress> { InetAddress.getByName(clean) }
+        } catch (_: RejectedExecutionException) {
+            throw UnknownHostException("DNS queue saturated for $clean")
+        }
         return try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {

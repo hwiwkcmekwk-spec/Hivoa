@@ -15,6 +15,8 @@ import com.example.model.IpLocationInfo
 import com.example.model.PingStatus
 import com.example.model.ProtocolType
 import com.example.model.ProxyConfig
+import com.example.network.HealthCheckConfig
+import com.example.network.HealthChecker
 import com.example.network.IpGeoResolver
 import com.example.parser.ConfigParser
 import kotlinx.coroutines.CancellationException
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -110,7 +113,7 @@ class ConfigHubViewModel : ViewModel() {
         _customSources
     ) { builtIn, custom ->
         custom + builtIn
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ConfigRepository.defaultSources)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), ConfigRepository.defaultSources)
 
     private val _filterFlow = combine(
         _selectedProtocol,
@@ -185,10 +188,43 @@ class ConfigHubViewModel : ViewModel() {
             )
             SortOption.NEWEST -> res.sortedByDescending { if (it.id in pinned) 1 else 0 }
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, _configs.value)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), _configs.value)
 
     private var storageLoaded = false
     private var pingJob: Job? = null
+    private var extractJob: Job? = null
+    private val healthChecker by lazy { HealthChecker(HealthCheckConfig(timeoutMs = 500L, maxConcurrency = 24)) }
+
+    /**
+     * Cancels active network scans/syncs when the UI moves to background (ON_STOP)
+     * to prevent battery drain and unnecessary allocations while preserving cached state.
+     */
+    fun onAppBackground() {
+        pingJob?.cancel()
+        pingJob = null
+        extractJob?.cancel()
+        extractJob = null
+        if (_isTestingPing.value) {
+            _isTestingPing.value = false
+            _configs.update { list ->
+                list.map {
+                    if (it.pingStatus == PingStatus.TESTING || it.geminiStatus == GeminiStatus.TESTING) {
+                        it.copy(
+                            pingStatus = if (it.pingStatus == PingStatus.TESTING) PingStatus.IDLE else it.pingStatus,
+                            geminiStatus = if (it.geminiStatus == GeminiStatus.TESTING) GeminiStatus.IDLE else it.geminiStatus
+                        )
+                    } else it
+                }
+            }
+        }
+        _isExtracting.value = false
+    }
+
+    override fun onCleared() {
+        onAppBackground()
+        healthChecker.release()
+        super.onCleared()
+    }
 
     init {
         _configs.value = ConfigRepository.getPreloadedConfigs()
@@ -338,7 +374,8 @@ class ConfigHubViewModel : ViewModel() {
     fun extractAllSourcesSmart() {
         if (_isExtracting.value) return
         val targetSources = allSources.value
-        viewModelScope.launch {
+        extractJob?.cancel()
+        extractJob = viewModelScope.launch {
             _isExtracting.value = true
             _statusMessage.value = "در حال همگام‌سازی هوشمند از ${targetSources.size} منبع دائمی..."
             try {
@@ -346,7 +383,7 @@ class ConfigHubViewModel : ViewModel() {
                     sources = targetSources,
                     perSourceLimit = 75,
                     onSourceUpdate = { result ->
-                        _sourceResults.value = _sourceResults.value + (result.sourceId to result)
+                        _sourceResults.update { it + (result.sourceId to result) }
                     }
                 )
                 val okCount = agg.sourceResults.count { it.state == SourceFetchState.SUCCESS }
@@ -362,10 +399,55 @@ class ConfigHubViewModel : ViewModel() {
                     _statusMessage.value = "هیچ منبعی پاسخ نداد. اتصال اینترنت یا پروکسی را بررسی کنید."
                 }
                 persistVaultState()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _statusMessage.value = "خطا در همگام‌سازی منابع: ${e.localizedMessage ?: "Network error"}"
             } finally {
                 _isExtracting.value = false
+            }
+        }
+    }
+
+    /**
+     * Strict 500ms concurrent HealthChecker pass: filters dead nodes and sorts survivors by latency.
+     */
+    fun runStrictHealthCheck(timeoutMs: Long = 500L) {
+        if (_isTestingPing.value) return
+        val targets = _configs.value
+        if (targets.isEmpty()) return
+        pingJob?.cancel()
+        pingJob = viewModelScope.launch {
+            _isTestingPing.value = true
+            _activeTestLabel.value = "غربالگری سریع ${timeoutMs}ms"
+            _totalToTest.value = targets.size
+            _testedCount.value = 0
+            _testingProgress.value = 0f
+            try {
+                val checker = HealthChecker(HealthCheckConfig(timeoutMs = timeoutMs, maxConcurrency = 24))
+                val sortedAlive = try {
+                    checker.checkAndSort(targets)
+                } finally {
+                    checker.release()
+                }
+                val aliveMap = sortedAlive.associateBy { it.id }
+                _configs.update { current ->
+                    val updated = current.map { cfg ->
+                        aliveMap[cfg.id] ?: cfg.copy(isAlive = false, pingMs = -1L, pingStatus = PingStatus.TIMEOUT)
+                    }
+                    updated.sortedWith(
+                        compareBy<ProxyConfig> { if (it.isAlive && it.pingMs > 0) 0 else 1 }
+                            .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
+                    )
+                }
+                _testedCount.value = targets.size
+                _testingProgress.value = 1f
+                persistConfigs()
+                _statusMessage.value = "${sortedAlive.size} سرور سریع‌تر از ${timeoutMs}ms شناسایی شد."
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _isTestingPing.value = false
             }
         }
     }
@@ -555,10 +637,10 @@ class ConfigHubViewModel : ViewModel() {
 
             try {
                 ConfigRepository.batchTestPings(targetList, realDelay = realDelay) { count, snapshot ->
-                    val merged = orderedIds.map { id ->
-                        snapshot[id] ?: _configs.value.find { it.id == id }
-                    }.filterNotNull()
-                    _configs.value = merged
+                    _configs.update { current ->
+                        val byId = current.associateBy { it.id }
+                        orderedIds.mapNotNull { id -> snapshot[id] ?: byId[id] }
+                    }
                     _testedCount.value = count
                     _testingProgress.value = if (targetList.isNotEmpty()) count.toFloat() / targetList.size else 1f
                 }
@@ -733,10 +815,10 @@ class ConfigHubViewModel : ViewModel() {
 
             try {
                 ConfigRepository.batchTestGemini(targets) { count, snapshot ->
-                    val merged = orderedIds.mapNotNull { id ->
-                        snapshot[id] ?: _configs.value.find { it.id == id }
+                    _configs.update { current ->
+                        val byId = current.associateBy { it.id }
+                        orderedIds.mapNotNull { id -> snapshot[id] ?: byId[id] }
                     }
-                    _configs.value = merged
                     _testedCount.value = count
                     _testingProgress.value = if (targets.isNotEmpty()) count.toFloat() / targets.size else 1f
                 }

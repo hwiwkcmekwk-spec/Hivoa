@@ -185,13 +185,14 @@ object SingBoxConfigBuilder {
     }
 
     /**
-     * Safe fallback config (gVisor + DoH + no optional mux/fragment/fakeip/ech/adblock/lan/chain) guaranteed to run everywhere.
+     * Safe fallback config (gVisor + DoH + MTU 1380 + no FakeIP/cache.db/mux/fragment/ech/adblock/lan/chain).
+     * Intentionally switches away from FakeIP so a corrupted cache.db can never take down recovery.
      */
     fun safeFallbackSettings(base: VpnSettings): VpnSettings {
         return base.copy(
             stackMode = TunStackMode.GVISOR,
-            dnsMode = DnsMode.FAKE_IP,
-            mtu = 1400,
+            dnsMode = DnsMode.DOH,
+            mtu = 1380,
             tcpFastOpen = false,
             enableMultiplex = false,
             enableTlsFragment = false,
@@ -220,42 +221,64 @@ object SingBoxConfigBuilder {
                 .put("timestamp", true)
         )
 
-        // DNS Configuration: Karing/Hiddify-proven sing-box 1.12 pattern
+        // DNS Configuration: strict sing-box 1.12+ zero-deadlock routing
         // IMPORTANT: Do NOT set "detour": "direct" on type "local" (causes loopback/deadlock in sing-box 1.12!)
         val dnsServers = JSONArray()
             .put(buildCustomRemoteDnsServer(settings.customDnsUrl))
             .put(
                 JSONObject()
-                    .put("tag", "local_dns")
+                    .put("tag", "dns-local")
                     .put("type", "local")
             )
 
         val dnsRules = JSONArray()
+
+        // DNS-level ad & tracker sinkhole via sing-box 1.12 predefined NOERROR action
+        if (settings.enableAdBlock) {
+            val adArray = JSONArray()
+            ADBLOCK_DOMAIN_SUFFIXES.forEach { adArray.put(it) }
+            dnsRules.put(
+                JSONObject()
+                    .put("domain_suffix", adArray)
+                    .put("action", "predefined")
+                    .put("rcode", "NOERROR")
+            )
+        }
+
+        // Bypass DNS for Iranian domestic TLDs when Smart Bypass is active
         if (settings.routingMode == RoutingMode.SMART_BYPASS) {
             dnsRules.put(
                 JSONObject()
                     .put("domain_suffix", JSONArray().put(".ir").put(".xn--mgba3a4f16a"))
-                    .put("server", "local_dns")
+                    .put("action", "route")
+                    .put("server", "dns-local")
             )
         }
 
         val finalDnsTag = if (settings.dnsMode == DnsMode.FAKE_IP) {
             val fakeIpObj = JSONObject()
-                .put("tag", "fakeip_dns")
+                .put("tag", "dns-fakeip")
                 .put("type", "fakeip")
                 .put("inet4_range", "198.18.0.0/15")
             if (settings.enableIpv6) {
                 fakeIpObj.put("inet6_range", "fc00::/18")
             }
             dnsServers.put(fakeIpObj)
+            // Prevent HTTPS/SVCB (type 64/65) records from bypassing FakeIP and leaking real endpoints
+            dnsRules.put(
+                JSONObject()
+                    .put("query_type", JSONArray().put("HTTPS").put("SVCB"))
+                    .put("action", "reject")
+            )
             dnsRules.put(
                 JSONObject()
                     .put("query_type", JSONArray().put("A").put("AAAA"))
-                    .put("server", "fakeip_dns")
+                    .put("action", "route")
+                    .put("server", "dns-fakeip")
             )
-            "fakeip_dns"
+            "dns-remote"
         } else {
-            "remote_dns"
+            "dns-remote"
         }
 
         root.put(
@@ -407,23 +430,21 @@ object SingBoxConfigBuilder {
             "route",
             JSONObject()
                 .put("auto_detect_interface", true)
-                .put("default_domain_resolver", "local_dns")
+                .put("default_domain_resolver", JSONObject().put("server", "dns-local"))
                 .put("rules", routeRules)
                 .put("final", OUTBOUND_PROXY_TAG)
         )
 
-        if (settings.dnsMode == DnsMode.FAKE_IP) {
-            root.put(
-                "experimental",
-                JSONObject().put(
-                    "cache_file",
-                    JSONObject()
-                        .put("enabled", true)
-                        .put("path", "cache.db")
-                        .put("store_fakeip", true)
-                )
+        root.put(
+            "experimental",
+            JSONObject().put(
+                "cache_file",
+                JSONObject()
+                    .put("enabled", true)
+                    .put("path", "cache.db")
+                    .put("store_fakeip", settings.dnsMode == DnsMode.FAKE_IP)
             )
-        }
+        )
 
         return root.toString(2)
     }
@@ -885,7 +906,7 @@ object SingBoxConfigBuilder {
     private fun buildCustomRemoteDnsServer(rawUrl: String): JSONObject {
         val trimmed = rawUrl.trim()
         val obj = JSONObject()
-            .put("tag", "remote_dns")
+            .put("tag", "dns-remote")
             .put("detour", OUTBOUND_PROXY_TAG)
 
         return try {
@@ -895,7 +916,7 @@ object SingBoxConfigBuilder {
                     val host = hostPort.substringBefore(":").ifBlank { "1.1.1.1" }
                     val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
                     obj.put("type", "tls").put("server", host).put("server_port", port)
-                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "dns-local")
                     obj
                 }
                 trimmed.startsWith("quic://", ignoreCase = true) -> {
@@ -903,7 +924,7 @@ object SingBoxConfigBuilder {
                     val host = hostPort.substringBefore(":").ifBlank { "dns.adguard-dns.com" }
                     val port = hostPort.substringAfter(":", "853").toIntOrNull()?.takeIf { it in 1..65535 } ?: 853
                     obj.put("type", "quic").put("server", host).put("server_port", port)
-                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "dns-local")
                     obj
                 }
                 trimmed.startsWith("https://", ignoreCase = true) -> {
@@ -916,7 +937,7 @@ object SingBoxConfigBuilder {
                     if (path != "/dns-query" && path.isNotBlank()) {
                         obj.put("path", path)
                     }
-                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "local_dns")
+                    if (host.any { it.isLetter() }) obj.put("domain_resolver", "dns-local")
                     obj
                 }
                 else -> obj.put("type", "https").put("server", "1.1.1.1").put("server_port", 443)

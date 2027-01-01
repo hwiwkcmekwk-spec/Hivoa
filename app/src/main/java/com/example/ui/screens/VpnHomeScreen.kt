@@ -61,6 +61,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -183,10 +188,22 @@ fun VpnHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 // HUD Shield Brand Pill
+                val headerA11yStatus = when (state) {
+                    VpnConnectionState.CONNECTED -> "متصل"
+                    VpnConnectionState.CONNECTING -> "در حال اتصال"
+                    VpnConnectionState.DISCONNECTING -> "در حال قطع"
+                    VpnConnectionState.ERROR -> "خطا در اتصال"
+                    VpnConnectionState.DISCONNECTED -> "قطع"
+                }
                 Surface(
                     shape = CircleShape,
                     color = Color(0xFF060B12).copy(alpha = 0.94f),
                     modifier = Modifier
+                        .semantics {
+                            liveRegion = LiveRegionMode.Polite
+                            stateDescription = headerA11yStatus
+                            contentDescription = "وضعیت اتصال هیوا وی‌پی‌ان: $headerA11yStatus"
+                        }
                         .clip(CircleShape)
                         .border(
                             width = 0.8.dp,
@@ -318,7 +335,7 @@ fun VpnHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "ابزارهای پیشرفته v7.0",
+                                contentDescription = "ابزارهای پیشرفته v7.1",
                                 tint = AppleTeal,
                                 modifier = Modifier.size(19.dp)
                             )

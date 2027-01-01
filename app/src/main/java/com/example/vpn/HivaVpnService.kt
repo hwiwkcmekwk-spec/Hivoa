@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.ProxyConfig
+import com.example.network.AppError
 import com.example.network.IpGeoResolver
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
@@ -1165,6 +1166,17 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 return
             }
             val cancelled = AtomicBoolean(false)
+            val replied = AtomicBoolean(false)
+            fun replySuccess(value: String) {
+                if (!cancelled.get() && replied.compareAndSet(false, true)) {
+                    runCatching { ctx.success(value) }
+                }
+            }
+            fun replyError(code: Int) {
+                if (!cancelled.get() && replied.compareAndSet(false, true)) {
+                    runCatching { ctx.errorCode(code) }
+                }
+            }
             runCatching {
                 ctx.onCancel(object : Func {
                     override fun invoke() {
@@ -1195,14 +1207,14 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         .filterNot { ip -> ip.startsWith("10.10.34.") || ip.startsWith("10.10.35.") }
                     val joined = list.joinToString("\n")
                     if (joined.isBlank()) {
-                        ctx.errorCode(3)
+                        replyError(3)
                     } else {
-                        ctx.success(joined)
+                        replySuccess(joined)
                     }
                 } catch (_: UnknownHostException) {
-                    if (!cancelled.get()) runCatching { ctx.errorCode(3) }
+                    replyError(3)
                 } catch (_: Throwable) {
-                    if (!cancelled.get()) runCatching { ctx.errorCode(2) }
+                    replyError(2)
                 }
             }
         }
@@ -1340,18 +1352,15 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         }
     }
 
-    private fun humanizeError(e: Throwable): String {
-        val msg = e.message.orEmpty().trim()
-        return when {
-            msg.isBlank() -> "خطا در راه‌اندازی هسته VPN."
-            msg.contains("XHTTP", ignoreCase = true) -> msg
-            msg.contains("reality", ignoreCase = true) -> "تنظیمات Reality ناقص یا نامعتبر است: $msg"
-            msg.contains("decode", ignoreCase = true) || msg.contains("parse", ignoreCase = true) ->
-                "ساختار کانفیگ با هسته sing-box سازگار نیست."
-            msg.contains("address already in use", ignoreCase = true) ->
-                "پورت داخلی در حال استفاده است؛ دوباره تلاش کنید."
-            else -> msg.take(120)
-        }
+    private fun humanizeError(e: Throwable, stage: String = "START"): String {
+        val raw = e.message.orEmpty().trim()
+        val typed = AppError.CoreStartError(
+            stage = stage,
+            rawReason = raw,
+            recoverable = raw.contains("address already in use", ignoreCase = true) ||
+                raw.contains("timeout", ignoreCase = true)
+        )
+        return typed.userMessage
     }
 
     private data class LastVpnSession(
