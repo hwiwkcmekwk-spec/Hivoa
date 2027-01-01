@@ -7,11 +7,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -28,11 +29,9 @@ enum class NetworkAuraState {
 }
 
 /**
- * Adaptive iOS OLED ambient atmosphere.
- * Whisper-soft zenith sheen that smoothly shifts its undertone based on real network state:
- * - IDLE: active palette accent (Sapphire / Emerald / Titanium)
- * - HEALTHY: subtle Emerald glow when fast alive nodes exist
- * - SCANNING: warm Amber glow while testing/syncing
+ * Adaptive OLED ambient atmosphere.
+ * Zero idle frames: renders a static cached radial sheen in IDLE/HEALTHY states,
+ * and animates smoothly only while actively SCANNING.
  */
 @Composable
 fun AmbientBackdrop2027(
@@ -47,41 +46,58 @@ fun AmbientBackdrop2027(
     }
     val glowColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(900),
+        animationSpec = tween(600),
         label = "adaptiveAuraColor"
     )
 
-    val transition = rememberInfiniteTransition(label = "iosAmbient")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "iosAmbientPhase"
-    )
-
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        val angle = phase * 2f * PI.toFloat()
-
-        // Whisper-soft top glow reacting to live network state
-        val cx = w * (0.5f + 0.16f * sin(angle))
-        val cy = h * 0.03f
-        val alpha = if (auraState == NetworkAuraState.SCANNING) 0.11f else 0.085f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    glowColor.copy(alpha = alpha),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = w * 0.85f
+    val phase = if (auraState == NetworkAuraState.SCANNING) {
+        val transition = rememberInfiniteTransition(label = "ambientScanning")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 8000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
             ),
-            radius = w * 0.85f,
-            center = Offset(cx, cy)
-        )
+            label = "ambientScanPhase"
+        ).value
+    } else {
+        0f
     }
+
+    Spacer(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val cy = h * 0.03f
+                val alpha = if (auraState == NetworkAuraState.SCANNING) 0.11f else 0.085f
+                val staticBrush = Brush.radialGradient(
+                    colors = listOf(glowColor.copy(alpha = alpha), Color.Transparent),
+                    center = Offset(w * 0.5f, cy),
+                    radius = w * 0.85f
+                )
+                onDrawBehind {
+                    if (auraState == NetworkAuraState.SCANNING) {
+                        val cx = w * (0.5f + 0.16f * sin(phase * 2f * PI.toFloat()))
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glowColor.copy(alpha = alpha), Color.Transparent),
+                                center = Offset(cx, cy),
+                                radius = w * 0.85f
+                            ),
+                            radius = w * 0.85f,
+                            center = Offset(cx, cy)
+                        )
+                    } else {
+                        drawCircle(
+                            brush = staticBrush,
+                            radius = w * 0.85f,
+                            center = Offset(w * 0.5f, cy)
+                        )
+                    }
+                }
+            }
+    )
 }

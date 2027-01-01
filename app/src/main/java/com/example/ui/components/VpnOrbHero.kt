@@ -139,80 +139,106 @@ fun VpnOrbHero(
         label = "orbSecondaryColor"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "vpnReactorMotion")
-    val orbitAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = when (state) {
-                    VpnConnectionState.CONNECTING -> 1900
-                    VpnConnectionState.CONNECTED -> 7600
-                    else -> 21000
-                },
-                easing = LinearEasing
+    val isReactorActive = state == VpnConnectionState.CONNECTING ||
+        state == VpnConnectionState.CONNECTED ||
+        state == VpnConnectionState.DISCONNECTING
+
+    val orbitAngle: Float
+    val counterOrbitAngle: Float
+    val sonarSweep: Float
+    val globePhase: Float
+    val breathe: Float
+    val rippleProgress: Float
+
+    if (isReactorActive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "vpnReactorMotion")
+        val aOrbit by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = when (state) {
+                        VpnConnectionState.CONNECTING -> 1900
+                        VpnConnectionState.CONNECTED -> 7600
+                        else -> 3200
+                    },
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbitAngle"
-    )
-    val counterOrbitAngle by infiniteTransition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 2800 else 14000,
-                easing = LinearEasing
+            label = "orbitAngle"
+        )
+        val aCounter by infiniteTransition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (state == VpnConnectionState.CONNECTING) 2800 else 14000,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "counterOrbitAngle"
-    )
-    val sonarSweep by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 2000 else 5400,
-                easing = LinearEasing
+            label = "counterOrbitAngle"
+        )
+        val aSonar by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (state == VpnConnectionState.CONNECTING) 2000 else 5400,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sonarSweep"
-    )
-    val globePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 26000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "globePhase"
-    )
-    val breathe by infiniteTransition.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.09f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 900 else 2500,
-                easing = FastOutSlowInEasing
+            label = "sonarSweep"
+        )
+        val aGlobe by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 26000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orbBreathe"
-    )
-    val rippleProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 1250 else 2400,
-                easing = LinearEasing
+            label = "globePhase"
+        )
+        val aBreathe by infiniteTransition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 1.09f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (state == VpnConnectionState.CONNECTING) 900 else 2500,
+                    easing = FastOutSlowInEasing
+                ),
+                repeatMode = RepeatMode.Reverse
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orbRipple"
-    )
+            label = "orbBreathe"
+        )
+        val aRipple by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (state == VpnConnectionState.CONNECTING) 1250 else 2400,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "orbRipple"
+        )
+        orbitAngle = aOrbit
+        counterOrbitAngle = aCounter
+        sonarSweep = aSonar
+        globePhase = aGlobe
+        breathe = aBreathe
+        rippleProgress = aRipple
+    } else {
+        orbitAngle = 0f
+        counterOrbitAngle = 0f
+        sonarSweep = 0f
+        globePhase = 0f
+        breathe = 1f
+        rippleProgress = 0f
+    }
 
     val orbScale by animateFloatAsState(
         targetValue = when (state) {

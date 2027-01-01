@@ -653,12 +653,14 @@ object ConfigParser {
             }
         } catch (_: Exception) {}
 
-        // 2. Clash YAML parser (inline flow objects `{name: ..., type: ..., server: ..., port: ...}`)
+        // 2. Clash YAML parser (both inline flow `{...}` and standard multi-line block `- ...` entries)
         if (output.isEmpty() && text.contains("proxies:")) {
             try {
                 val flowRegex = Regex("""\{[^}]*server\s*:\s*[^,}]+[^}]*}""")
-                for (m in flowRegex.findAll(text)) {
-                    val block = m.value
+                val blocks = flowRegex.findAll(text).map { it.value }.toList().ifEmpty {
+                    extractClashYamlProxyBlocks(text)
+                }
+                for (block in blocks) {
                     val type = extractYamlField(block, "type")?.lowercase() ?: continue
                     val server = extractYamlField(block, "server") ?: continue
                     val port = extractYamlField(block, "port")?.toIntOrNull() ?: continue
@@ -667,8 +669,9 @@ object ConfigParser {
                     val pass = extractYamlField(block, "uuid") ?: extractYamlField(block, "password") ?: ""
                     val cipher = extractYamlField(block, "cipher") ?: extractYamlField(block, "encryption") ?: "auto"
                     val net = (extractYamlField(block, "network") ?: "tcp").lowercase()
-                    val tlsEnabled = extractYamlField(block, "tls").equals("true", true) ||
-                        type == "hysteria2" || type == "hy2" || type == "tuic" || type == "anytls"
+                    val tlsField = extractYamlField(block, "tls")
+                    val tlsEnabled = tlsField.equals("true", true) ||
+                        (!tlsField.equals("false", true) && (type == "trojan" || type == "hysteria2" || type == "hy2" || type == "tuic" || type == "anytls"))
                     val sni = extractYamlField(block, "servername") ?: extractYamlField(block, "sni") ?: ""
                     val fp = extractYamlField(block, "client-fingerprint") ?: extractYamlField(block, "fp") ?: ""
                     val flow = extractYamlField(block, "flow") ?: ""
@@ -998,8 +1001,35 @@ object ConfigParser {
         ProtocolType.OTHER -> "direct"
     }
 
+    private fun extractClashYamlProxyBlocks(text: String): List<String> {
+        val lines = text.lines()
+        val startIndex = lines.indexOfFirst { it.trimStart().startsWith("proxies:") }
+        if (startIndex == -1) return emptyList()
+        val blocks = mutableListOf<String>()
+        val current = StringBuilder()
+        var entryIndent = -1
+        for (i in (startIndex + 1) until lines.size) {
+            val line = lines[i]
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+            val indent = line.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            // Next top-level YAML section ends `proxies:`
+            if (indent == 0 && !trimmed.startsWith("-")) break
+            if (trimmed.startsWith("- ") && (entryIndent == -1 || indent == entryIndent)) {
+                entryIndent = indent
+                if (current.isNotEmpty()) blocks.add(current.toString())
+                current.clear()
+                current.append(trimmed.removePrefix("- ").trim()).append('\n')
+            } else if (current.isNotEmpty()) {
+                current.append(line).append('\n')
+            }
+        }
+        if (current.isNotEmpty()) blocks.add(current.toString())
+        return blocks
+    }
+
     private fun extractYamlField(block: String, key: String): String? {
-        val regex = Regex("""\b$key\s*:\s*("([^"]*)"|'([^']*)'|([^,}\r\n]+))""")
+        val regex = Regex("""(?<![\w-])${Regex.escape(key)}\s*:\s*("([^"]*)"|'([^']*)'|([^,}\r\n]+))""")
         val m = regex.find(block) ?: return null
         return (m.groupValues[2].ifBlank { m.groupValues[3] }.ifBlank { m.groupValues[4] }).trim().takeIf { it.isNotBlank() }
     }

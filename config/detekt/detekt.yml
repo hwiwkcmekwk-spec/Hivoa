@@ -1,0 +1,30 @@
+build:
+  maxIssues: 0
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    maxLineLength: 160
+  ReturnCount:
+    active: false
+  WildcardImport:
+    active: false
+
+complexity:
+  LongMethod:
+    threshold: 180
+  LongParameterList:
+    functionThreshold: 12
+    constructorThreshold: 12
+  CyclomaticComplexMethod:
+    threshold: 30
+  TooManyFunctions:
+    thresholdInFiles: 40
+    thresholdInClasses: 30
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  SwallowedException:
+    active: false

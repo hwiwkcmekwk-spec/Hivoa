@@ -88,25 +88,34 @@ fun LiveTrafficWaveChart(
     val haptics = rememberLuxuryHaptics()
     val isConnected = telemetry.state == VpnConnectionState.CONNECTED
 
-    val idleTransition = rememberInfiniteTransition(label = "waveIdle")
-    val idlePhase by idleTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "waveIdlePhase"
-    )
-    val scanX by idleTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "waveScanX"
-    )
+    val idlePhase: Float
+    val scanX: Float
+    if (isConnected) {
+        val activeTransition = rememberInfiniteTransition(label = "waveActive")
+        val aPhase by activeTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "waveIdlePhase"
+        )
+        val aScanX by activeTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "waveScanX"
+        )
+        idlePhase = aPhase
+        scanX = aScanX
+    } else {
+        idlePhase = 0f
+        scanX = 0f
+    }
 
     val downSamples = telemetry.downlinkHistory
     val upSamples = telemetry.uplinkHistory
@@ -170,7 +179,7 @@ fun LiveTrafficWaveChart(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (isConnected) {
-                        BreathingStatusDot(color = AppleGreen, size = 7.dp)
+                        BreathingStatusDot(color = AppleGreen, size = 7.dp, isActive = true)
                     } else {
                         Box(
                             modifier = Modifier

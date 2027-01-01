@@ -734,16 +734,6 @@ private fun NetworkStatusHeroCard(
     onRefresh: () -> Unit
 ) {
     val paletteColors = HivaTheme.colors
-    val transition = rememberInfiniteTransition(label = "iosNetworkPulse")
-    val wave by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseWave"
-    )
 
     Box(
         modifier = Modifier
@@ -787,8 +777,8 @@ private fun NetworkStatusHeroCard(
                         Canvas(modifier = Modifier.size(40.dp)) {
                             val r = size.minDimension / 2f
                             drawCircle(
-                                color = paletteColors.accent.copy(alpha = 0.42f * (1f - wave)),
-                                radius = r * wave,
+                                color = paletteColors.accent.copy(alpha = 0.30f),
+                                radius = r * 0.72f,
                                 style = Stroke(width = 1.6.dp.toPx())
                             )
                             drawCircle(

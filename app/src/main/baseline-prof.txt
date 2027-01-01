@@ -1,0 +1,13 @@
+# Startup Baseline Profile for Hiva Config (generated manually because no emulator/macrobenchmark device is available in this build environment).
+HSPLcom/example/MainActivity;-><init>()V
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/example/ui/MainAppContentKt;->MainAppContent(Lcom/example/ui/ConfigHubViewModel;)V
+HSPLcom/example/ui/ConfigHubViewModel;-><init>(Landroid/app/Application;)V
+HSPLcom/example/ui/screens/VpnHomeScreenKt;->VpnHomeScreen(**)V
+HSPLcom/example/ui/screens/ConfigsScreenKt;->ConfigsScreen(**)V
+HSPLcom/example/ui/screens/ExtractorScreenKt;->ExtractorScreen(**)V
+HSPLcom/example/ui/screens/NetworkDiagnosticScreenKt;->NetworkDiagnosticScreen(**)V
+HSPLcom/example/ui/screens/CommunityProfileScreenKt;->CommunityProfileScreen(**)V
+HSPLcom/example/vpn/SingBoxConfigBuilder;->buildConfigJson(**)Ljava/lang/String;
+HSPLcom/example/vpn/VpnSettingsStore;->load(Landroid/content/Context;)Lcom/example/vpn/VpnSettings;
+HSPLcom/example/data/ConfigStorage;->loadConfigs(Landroid/content/Context;)Ljava/util/List;

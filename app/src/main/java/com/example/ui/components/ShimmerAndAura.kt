@@ -77,40 +77,52 @@ fun Modifier.liquidShimmer(
 fun BreathingStatusDot(
     color: Color,
     size: Dp = 8.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isActive: Boolean = false
 ) {
-    val transition = rememberInfiniteTransition(label = "breathingDot")
-    val scale by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.65f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dotRingScale"
-    )
-    val alpha by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dotRingAlpha"
-    )
+    val scale: Float
+    val alpha: Float
+    if (isActive) {
+        val transition = rememberInfiniteTransition(label = "breathingDot")
+        val animatedScale by transition.animateFloat(
+            initialValue = 0.9f,
+            targetValue = 1.65f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "dotRingScale"
+        )
+        val animatedAlpha by transition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "dotRingAlpha"
+        )
+        scale = animatedScale
+        alpha = animatedAlpha
+    } else {
+        scale = 1f
+        alpha = 0f
+    }
 
     Box(modifier = modifier.size(size * 2.1f), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    this.alpha = alpha
-                }
-                .clip(CircleShape)
-                .background(color)
-        )
+        if (alpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        this.alpha = alpha
+                    }
+                    .clip(CircleShape)
+                    .background(color)
+            )
+        }
         Box(
             modifier = Modifier
                 .size(size)

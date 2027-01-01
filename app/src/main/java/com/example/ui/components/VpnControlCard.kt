@@ -126,25 +126,34 @@ fun VpnControlCard(
         label = "vpnAccentColor"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "vpnRingAnim")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.62f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "vpnPulseAlpha"
-    )
-    val spinAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1300, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vpnSpinAngle"
-    )
+    val pulseAlpha: Float
+    val spinAngle: Float
+    if (isConnected || isConnecting) {
+        val infiniteTransition = rememberInfiniteTransition(label = "vpnRingAnim")
+        val aPulse by infiniteTransition.animateFloat(
+            initialValue = 0.22f,
+            targetValue = 0.62f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "vpnPulseAlpha"
+        )
+        val aSpin by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1300, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "vpnSpinAngle"
+        )
+        pulseAlpha = aPulse
+        spinAngle = aSpin
+    } else {
+        pulseAlpha = 0.28f
+        spinAngle = 0f
+    }
 
     val statusTitle = when (state) {
         VpnConnectionState.CONNECTED -> when (telemetry.healthStatus) {
@@ -188,11 +197,10 @@ fun VpnControlCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .agslLiquidGlass(
-                tintColor = accentColor,
-                cornerRadius = 24.dp,
-                borderWidth = 0.8.dp,
-                interactiveTouch = false
+            .border(
+                width = 0.8.dp,
+                color = accentColor.copy(alpha = if (isConnected || isConnecting) 0.42f else 0.16f),
+                shape = RoundedCornerShape(24.dp)
             )
             .gyroMetallicSheen(
                 sheenColor = accentColor,
@@ -314,7 +322,7 @@ fun VpnControlCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (isConnected) {
-                            BreathingStatusDot(color = AppleGreen, size = 7.dp)
+                            BreathingStatusDot(color = AppleGreen, size = 7.dp, isActive = true)
                         } else {
                             Box(
                                 modifier = Modifier

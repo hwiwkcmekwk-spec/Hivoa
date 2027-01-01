@@ -62,4 +62,73 @@ class ConfigParserTest {
         val list = ConfigParser.parseContent(content)
         assertEquals(2, list.size)
     }
+
+    @Test
+    fun testSingBoxJsonPreservesRawOutboundJsonMetadata() {
+        val json = """
+            {
+              "outbounds": [
+                {
+                  "type": "vless",
+                  "tag": "de-reality",
+                  "server": "198.51.100.10",
+                  "server_port": 443,
+                  "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                  "flow": "xtls-rprx-vision",
+                  "tls": {
+                    "enabled": true,
+                    "server_name": "www.microsoft.com",
+                    "utls": { "enabled": true, "fingerprint": "chrome" },
+                    "reality": { "enabled": true, "public_key": "pubXYZ", "short_id": "abcd" }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = ConfigParser.parseContent(json)
+        assertEquals(1, parsed.size)
+        val cfg = parsed.first()
+        assertEquals(ProtocolType.VLESS, cfg.protocol)
+        assertTrue(cfg.rawOutboundJson.contains("www.microsoft.com"))
+        assertTrue(cfg.rawOutboundJson.contains("pubXYZ"))
+        assertTrue(cfg.rawOutboundJson.contains("xtls-rprx-vision"))
+    }
+
+    @Test
+    fun testClashYamlPreservesTransportAndTlsMetadata() {
+        val yaml = """
+            proxies:
+              - name: "FI-gRPC"
+                type: trojan
+                server: fi.example.com
+                port: 443
+                password: "secret"
+                sni: fi.example.com
+                network: grpc
+                grpc-opts:
+                  grpc-service-name: "svc-grpc"
+              - name: "NL-WS"
+                type: vmess
+                server: nl.example.com
+                port: 443
+                uuid: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+                tls: true
+                servername: ws.example.com
+                network: ws
+                ws-opts:
+                  path: "/edge-ws"
+                  headers:
+                    Host: ws.example.com
+        """.trimIndent()
+        val parsed = ConfigParser.parseContent(yaml)
+        assertEquals(2, parsed.size)
+        val grpc = parsed.first { it.name == "FI-gRPC" }
+        assertTrue(grpc.rawOutboundJson.contains("grpc"))
+        assertTrue(grpc.rawOutboundJson.contains("svc-grpc"))
+        assertTrue(grpc.rawOutboundJson.contains("fi.example.com"))
+
+        val ws = parsed.first { it.name == "NL-WS" }
+        assertTrue(ws.rawOutboundJson.contains("/edge-ws"))
+        assertTrue(ws.rawOutboundJson.contains("ws.example.com"))
+    }
 }

@@ -88,29 +88,34 @@ fun SocThreatSonarRadar(
 ) {
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
-    val infiniteTransition = rememberInfiniteTransition(label = "socRadarSweep")
-
-    val sweepAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isScanning) 1900 else 4400,
-                easing = LinearEasing
+    val sweepAngle: Float
+    val blipPulse: Float
+    if (isScanning) {
+        val infiniteTransition = rememberInfiniteTransition(label = "socRadarSweep")
+        val aSweep by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "radarAngle"
-    )
-    val blipPulse by infiniteTransition.animateFloat(
-        initialValue = 0.65f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "radarBlipPulse"
-    )
+            label = "radarAngle"
+        )
+        val aBlip by infiniteTransition.animateFloat(
+            initialValue = 0.65f,
+            targetValue = 1.25f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "radarBlipPulse"
+        )
+        sweepAngle = aSweep
+        blipPulse = aBlip
+    } else {
+        sweepAngle = 0f
+        blipPulse = 1f
+    }
 
     val alive = remember(configs) { configs.filter { it.isAlive && it.pingMs > 0 } }
     val dead = remember(configs) { configs.filter { !it.isAlive && it.lastTestedMs > 0 } }

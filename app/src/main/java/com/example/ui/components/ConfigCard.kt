@@ -5,12 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +73,8 @@ import com.example.ui.theme.GeminiGradientStart
 import com.example.ui.theme.GeminiPurple
 import com.example.ui.theme.HivaTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -107,7 +103,11 @@ fun ConfigCard(
     val scope = rememberCoroutineScope()
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
-    val historyMap by PingHistoryTracker.history.collectAsState()
+    val configHistory by remember(config.id) {
+        PingHistoryTracker.history
+            .map { it[config.id].orEmpty() }
+            .distinctUntilChanged()
+    }.collectAsState(initial = PingHistoryTracker.history.value[config.id].orEmpty())
     var isCopied by remember { mutableStateOf(false) }
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -138,7 +138,7 @@ fun ConfigCard(
 
     val showHudCorners = isVpnConnected || isVpnConnecting || config.isAlive
 
-    val samples = historyMap[config.id].orEmpty().ifEmpty {
+    val samples = configHistory.ifEmpty {
         if (config.isAlive && config.pingMs > 0) listOf(config.pingMs) else emptyList()
     }
 
@@ -265,7 +265,8 @@ fun ConfigCard(
                             if (isVpnConnected || isVpnConnecting) {
                                 BreathingStatusDot(
                                     color = if (isVpnConnected) AppleGreen else AppleOrange,
-                                    size = 6.dp
+                                    size = 6.dp,
+                                    isActive = true
                                 )
                             }
                             val countryLabel = when {

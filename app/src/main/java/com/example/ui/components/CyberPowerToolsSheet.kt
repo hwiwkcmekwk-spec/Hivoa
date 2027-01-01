@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -117,7 +119,9 @@ import com.example.ui.theme.HivaTheme
 import com.example.vpn.CoreLogBuffer
 import com.example.vpn.CoreLogLevel
 import com.example.vpn.VpnSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PowerToolTab(val label: String, val code: String, val icon: ImageVector) {
     CF_SCAN("CF IP", "CF SCAN", Icons.Rounded.Radar),
@@ -367,13 +371,19 @@ private fun CfScannerTabContent(onApplyCleanIp: (String) -> Int) {
     var totalCount by remember { mutableIntStateOf(36) }
     var results by remember { mutableStateOf<List<CleanIpResult>>(emptyList()) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "cfRadar")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label = "cfPulse"
-    )
+    val pulse: Float
+    if (isScanning) {
+        val infiniteTransition = rememberInfiniteTransition(label = "cfRadar")
+        val aPulse by infiniteTransition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
+            label = "cfPulse"
+        )
+        pulse = aPulse
+    } else {
+        pulse = 0f
+    }
 
     Column(
         modifier = Modifier
@@ -757,7 +767,13 @@ private fun LanShareTabContent(
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(proxyUri) {
-        qrBitmap = if (proxyUri.isNotBlank()) LanShareHelper.generateQrBitmap(proxyUri, 440) else null
+        qrBitmap = if (proxyUri.isNotBlank()) {
+            withContext(Dispatchers.Default) {
+                LanShareHelper.generateQrBitmap(proxyUri, 440)
+            }
+        } else {
+            null
+        }
     }
 
     Column(
@@ -970,13 +986,15 @@ private fun CoreLogsTabContent() {
                     )
                 }
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState()),
+                val reversedEntries = remember(entries) { entries.asReversed() }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    entries.asReversed().forEach { entry ->
+                    itemsIndexed(
+                        items = reversedEntries,
+                        key = { idx, entry -> "${entry.formattedTime}_${entry.tag}_$idx" }
+                    ) { _, entry ->
                         val color = when (entry.level) {
                             CoreLogLevel.OK -> AppleGreen
                             CoreLogLevel.WARN -> AppleOrange
@@ -1007,7 +1025,9 @@ private fun BackupAndSyncTabContent(
     val context = LocalContext.current
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
+    val scope = rememberCoroutineScope()
     var restoreInput by remember { mutableStateOf("") }
+    var isImporting by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1181,20 +1201,30 @@ private fun BackupAndSyncTabContent(
             )
 
             LuxuryButton(
-                text = "بازیابی و ادغام",
+                text = if (isImporting) "در حال بازیابی..." else "بازیابی و ادغام",
                 icon = Icons.Rounded.Restore,
+                isLoading = isImporting,
+                enabled = !isImporting,
                 containerColor = AppleGreen,
                 contentColor = Color(0xFF041911),
                 height = 44.dp,
                 onClick = {
-                    val result = BackupManager.importJson(restoreInput, settings)
-                    result.onSuccess { payload ->
-                        onRestoreBackup(payload)
-                        restoreInput = ""
-                        haptics.confirm()
-                        Toast.makeText(context, "بازیابی موفق: ${payload.configs.size} سرور", Toast.LENGTH_SHORT).show()
-                    }.onFailure { err ->
-                        Toast.makeText(context, err.message ?: "خطا در بازیابی بکاپ", Toast.LENGTH_SHORT).show()
+                    if (isImporting) return@LuxuryButton
+                    val raw = restoreInput
+                    isImporting = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.Default) {
+                            BackupManager.importJson(raw, settings)
+                        }
+                        isImporting = false
+                        result.onSuccess { payload ->
+                            onRestoreBackup(payload)
+                            restoreInput = ""
+                            haptics.confirm()
+                            Toast.makeText(context, "بازیابی موفق: ${payload.configs.size} سرور", Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            Toast.makeText(context, err.message ?: "خطا در بازیابی بکاپ", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 modifier = Modifier.testTag("restore_backup_button")

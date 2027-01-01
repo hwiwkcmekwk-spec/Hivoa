@@ -92,6 +92,8 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -115,7 +117,6 @@ fun ConfigDetailSheetOverlay(
     val haptics = rememberLuxuryHaptics()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val historyMap by PingHistoryTracker.history.collectAsState()
 
     // Keep last non-null config during exit animation
     var cachedConfig by remember { mutableStateOf(config) }
@@ -173,7 +174,13 @@ fun ConfigDetailSheetOverlay(
                         }
                     }
 
-                    val samples = historyMap[active.id].orEmpty().ifEmpty {
+                    val activeHistory by remember(active.id) {
+                        PingHistoryTracker.history
+                            .map { it[active.id].orEmpty() }
+                            .distinctUntilChanged()
+                    }.collectAsState(initial = PingHistoryTracker.history.value[active.id].orEmpty())
+
+                    val samples = activeHistory.ifEmpty {
                         if (active.isAlive && active.pingMs > 0) listOf(active.pingMs) else emptyList()
                     }
                     val statusColor = when {

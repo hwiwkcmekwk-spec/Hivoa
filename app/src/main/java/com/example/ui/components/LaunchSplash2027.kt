@@ -21,16 +21,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -47,96 +46,66 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Refined Apple Keynote-grade Launch Splash (~1.35s, tap anywhere to skip).
- * Smooth light-beam launch blooms into the NEW titanium-and-sapphire Hiva Config squircle icon.
+ * Fast, single-shot Launch Splash (<= 700ms total, tap anywhere to skip).
+ * Guarantees [onFinished] is invoked at most once.
  */
 @Composable
 fun LaunchSplash2027(
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val beamProgress = remember { Animatable(0f) }
     val rippleProgress = remember { Animatable(0f) }
     val logoAlpha = remember { Animatable(0f) }
-    val logoScale = remember { Animatable(0.76f) }
+    val logoScale = remember { Animatable(0.84f) }
     val overlayAlpha = remember { Animatable(1f) }
-    val overlayScale = remember { Animatable(1f) }
+    val finishedRef = remember { mutableStateOf(false) }
+
+    val finishOnce = remember(onFinished) {
+        {
+            if (!finishedRef.value) {
+                finishedRef.value = true
+                onFinished()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
-        launch {
-            beamProgress.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
-        }
-        delay(380)
-        launch {
-            rippleProgress.animateTo(1f, tween(560, easing = FastOutSlowInEasing))
-        }
-        launch {
-            logoAlpha.animateTo(1f, tween(360, easing = FastOutSlowInEasing))
-        }
-        launch {
-            logoScale.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
-        }
-        delay(620)
-        launch {
-            overlayScale.animateTo(1.04f, tween(280, easing = FastOutSlowInEasing))
-        }
-        overlayAlpha.animateTo(0f, tween(280, easing = LinearEasing))
-        onFinished()
+        launch { rippleProgress.animateTo(1f, tween(380, easing = FastOutSlowInEasing)) }
+        launch { logoAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+        launch { logoScale.animateTo(1f, tween(280, easing = FastOutSlowInEasing)) }
+        delay(480L)
+        overlayAlpha.animateTo(0f, tween(180, easing = LinearEasing))
+        finishOnce()
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = overlayAlpha.value
-                scaleX = overlayScale.value
-                scaleY = overlayScale.value
-            }
+            .graphicsLayer { alpha = overlayAlpha.value }
             .background(AppleBackground)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onFinished
+                onClick = finishOnce
             ),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val cy = size.height * 0.46f
-
-            // Subtle sapphire ascent beam
-            val bp = beamProgress.value
-            if (bp < 0.99f) {
-                val headY = size.height * 0.94f + (cy - size.height * 0.94f) * bp
-                val tailY = (headY + size.height * 0.24f).coerceAtMost(size.height)
-                val fade = (1f - bp * 0.55f).coerceIn(0f, 1f)
-                drawLine(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.85f * fade), AppleBlue.copy(alpha = 0.5f * fade), Color.Transparent),
-                        startY = headY,
-                        endY = tailY
-                    ),
-                    start = Offset(cx, headY),
-                    end = Offset(cx, tailY),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-
-            // Whisper-thin expanding crystal ring
             val rp = rippleProgress.value
             if (rp > 0f && rp < 1f) {
+                val cx = size.width / 2f
+                val cy = size.height * 0.46f
                 val alpha = (1f - rp).coerceIn(0f, 1f)
                 drawCircle(
                     color = AppleBlue.copy(alpha = 0.35f * alpha),
-                    radius = size.width * 0.42f * rp,
-                    center = Offset(cx, cy),
+                    radius = size.width * 0.40f * rp,
+                    center = androidx.compose.ui.geometry.Offset(cx, cy),
                     style = Stroke(width = 1.4.dp.toPx())
                 )
                 drawCircle(
                     color = AppleTeal.copy(alpha = 0.22f * alpha),
-                    radius = size.width * 0.30f * rp,
-                    center = Offset(cx, cy),
+                    radius = size.width * 0.28f * rp,
+                    center = androidx.compose.ui.geometry.Offset(cx, cy),
                     style = Stroke(width = 1.dp.toPx())
                 )
             }
@@ -152,12 +121,12 @@ fun LaunchSplash2027(
         ) {
             Box(
                 modifier = Modifier
-                    .size(104.dp)
-                    .clip(RoundedCornerShape(26.dp))
+                    .size(96.dp)
+                    .clip(RoundedCornerShape(24.dp))
                     .border(
                         0.8.dp,
                         Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.06f))),
-                        RoundedCornerShape(26.dp)
+                        RoundedCornerShape(24.dp)
                     )
             ) {
                 Image(
@@ -168,7 +137,7 @@ fun LaunchSplash2027(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Text(
                 text = "Hiva Config",
@@ -179,7 +148,7 @@ fun LaunchSplash2027(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "iOS Edition • 2027",
+                text = "کلاینت VPN",
                 color = AppleTextSecondary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium

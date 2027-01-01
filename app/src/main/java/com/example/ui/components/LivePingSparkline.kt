@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,9 +70,20 @@ object PingHistoryTracker {
     val history: StateFlow<Map<String, List<Long>>> = _history.asStateFlow()
 
     fun observe(configs: List<ProxyConfig>) {
-        if (configs.isEmpty()) return
+        if (configs.isEmpty()) {
+            if (_history.value.isNotEmpty()) _history.value = emptyMap()
+            return
+        }
+        val activeIds = configs.mapTo(HashSet(configs.size)) { it.id }
         var changed = false
         val updated = _history.value.toMutableMap()
+        val iterator = updated.keys.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next() !in activeIds) {
+                iterator.remove()
+                changed = true
+            }
+        }
         configs.forEach { cfg ->
             if (cfg.isAlive && cfg.pingMs > 0) {
                 val existing = updated[cfg.id].orEmpty()
@@ -83,6 +95,15 @@ object PingHistoryTracker {
             }
         }
         if (changed) _history.value = updated
+    }
+
+    fun prune(activeIds: Set<String>) {
+        val current = _history.value
+        if (current.isEmpty()) return
+        val filtered = current.filterKeys { it in activeIds }
+        if (filtered.size != current.size) {
+            _history.value = filtered
+        }
     }
 }
 
@@ -254,21 +275,21 @@ fun InteractiveLatencySparkline(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(104.dp)
+                    .onSizeChanged { sz ->
+                        if (sz.width > 0) chartWidthPx = sz.width.toFloat()
+                    }
                     .pointerInput(safePoints) {
                         detectTapGestures { offset ->
-                            chartWidthPx = size.width.toFloat()
                             updateSelection(offset.x)
                         }
                     }
                     .pointerInput(safePoints) {
                         detectHorizontalDragGestures(
                             onDragStart = { offset ->
-                                chartWidthPx = size.width.toFloat()
                                 updateSelection(offset.x)
                             },
                             onHorizontalDrag = { change, _ ->
                                 change.consume()
-                                chartWidthPx = size.width.toFloat()
                                 updateSelection(change.position.x)
                             },
                             onDragEnd = { },
@@ -276,7 +297,6 @@ fun InteractiveLatencySparkline(
                         )
                     }
             ) {
-                chartWidthPx = size.width
                 val w = size.width
                 val h = size.height
                 val topPad = 14.dp.toPx()

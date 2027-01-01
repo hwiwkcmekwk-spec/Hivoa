@@ -77,35 +77,47 @@ fun NeuralHarvesterTopologyCard(
     modifier: Modifier = Modifier
 ) {
     val paletteColors = HivaTheme.colors
-    val infiniteTransition = rememberInfiniteTransition(label = "harvesterTopology")
-
-    val packetPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isExtracting) 1150 else 3000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "harvesterPacketPhase"
-    )
-    val coreOrbit by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isExtracting) 2400 else 11000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "harvesterCoreOrbit"
-    )
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isExtracting) 750 else 2100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "harvesterPulse"
-    )
+    val packetPhase: Float
+    val coreOrbit: Float
+    val pulse: Float
+    if (isExtracting) {
+        val infiniteTransition = rememberInfiniteTransition(label = "harvesterTopology")
+        val aPacket by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "harvesterPacketPhase"
+        )
+        val aOrbit by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "harvesterCoreOrbit"
+        )
+        val aPulse by infiniteTransition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "harvesterPulse"
+        )
+        packetPhase = aPacket
+        coreOrbit = aOrbit
+        pulse = aPulse
+    } else {
+        packetPhase = 0f
+        coreOrbit = 0f
+        pulse = 1f
+    }
+    val pm = remember { PathMeasure() }
 
     val successCount = remember(sourceResults) { sourceResults.values.count { it.state == SourceFetchState.SUCCESS } }
     val extractedTotal = remember(sourceResults) { sourceResults.values.filter { it.state == SourceFetchState.SUCCESS }.sumOf { it.count } }
@@ -207,7 +219,6 @@ fun NeuralHarvesterTopologyCard(
                     val displaySources = sources.take(8)
                     val leftCount = (displaySources.size + 1) / 2
                     val rightCount = displaySources.size - leftCount
-                    val pm = PathMeasure()
 
                     displaySources.forEachIndexed { idx, src ->
                         val isLeft = idx < leftCount
@@ -239,8 +250,8 @@ fun NeuralHarvesterTopologyCard(
                             style = Stroke(width = if (fetchState == SourceFetchState.LOADING) 1.8.dp.toPx() else 1.1.dp.toPx())
                         )
 
-                        // Traveling data packet dot toward core
-                        if (fetchState == SourceFetchState.LOADING || fetchState == SourceFetchState.SUCCESS || isExtracting) {
+                        // Traveling data packet dot toward core while actively extracting
+                        if (isExtracting && (fetchState == SourceFetchState.LOADING || fetchState == SourceFetchState.SUCCESS)) {
                             pm.setPath(path, false)
                             val t = (packetPhase + idx * 0.13f) % 1f
                             val pt = pm.getPosition(pm.length * t)

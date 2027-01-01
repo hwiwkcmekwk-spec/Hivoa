@@ -92,11 +92,10 @@ fun LuxuryButton(
             .background(bgBrush)
             .then(
                 if (enabled) {
-                    Modifier.agslLiquidGlass(
-                        tintColor = containerColor,
-                        cornerRadius = 14.dp,
-                        borderWidth = 0.6.dp,
-                        interactiveTouch = false
+                    Modifier.border(
+                        width = 0.6.dp,
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(14.dp)
                     )
                 } else Modifier
             )

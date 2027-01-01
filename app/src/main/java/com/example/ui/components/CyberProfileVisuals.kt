@@ -94,16 +94,7 @@ fun MatrixGlyphRainBackdrop(
     secondaryColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "matrixRain")
-    val tick by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "matrixTick"
-    )
+    val tick = 0.35f
 
     val columns = remember {
         listOf(
@@ -265,44 +256,46 @@ fun HolographicBadgeCard(
 ) {
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
-    val infiniteTransition = rememberInfiniteTransition(label = "holoPassMotion")
-
-    val orbitAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
-        label = "holoOrbit"
-    )
-    val counterAngle by infiniteTransition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-        label = "holoCounterOrbit"
-    )
-    val foilShift by infiniteTransition.animateFloat(
-        initialValue = -0.5f,
-        targetValue = 1.5f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = FastOutSlowInEasing), RepeatMode.Restart),
-        label = "holoFoil"
-    )
-    val scanY by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing), RepeatMode.Restart),
-        label = "holoScanY"
-    )
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "holoPulse"
-    )
-    val floatBob by infiniteTransition.animateFloat(
-        initialValue = -2.5f,
-        targetValue = 2.5f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "holoBob"
-    )
+    val orbitAngle: Float
+    val counterAngle: Float
+    val foilShift: Float
+    val scanY: Float
+    val pulse: Float
+    val floatBob: Float
+    if (isTunnelLive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "holoPassMotion")
+        val aOrbit by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Restart),
+            label = "holoOrbit"
+        )
+        val aCounter by infiniteTransition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+            label = "holoCounterOrbit"
+        )
+        val aPulse by infiniteTransition.animateFloat(
+            initialValue = 0.96f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "holoPulse"
+        )
+        orbitAngle = aOrbit
+        counterAngle = aCounter
+        foilShift = 0.5f
+        scanY = -1f
+        pulse = aPulse
+        floatBob = 0f
+    } else {
+        orbitAngle = 0f
+        counterAngle = 0f
+        foilShift = 0.5f
+        scanY = -1f
+        pulse = 1f
+        floatBob = 0f
+    }
 
     val statusColor = if (isTunnelLive) AppleGreen else paletteColors.accent
 
@@ -357,22 +350,24 @@ fun HolographicBadgeCard(
                 )
             )
 
-            // Subtle sweeping CRT laser scanline
-            val ly = h * scanY
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        statusColor.copy(alpha = 0.36f),
-                        Color.White.copy(alpha = 0.45f),
-                        statusColor.copy(alpha = 0.36f),
-                        Color.Transparent
-                    )
-                ),
-                start = Offset(0f, ly),
-                end = Offset(w, ly),
-                strokeWidth = 1.2.dp.toPx()
-            )
+            // Subtle sweeping CRT laser scanline (active tunnel only)
+            if (scanY >= 0f) {
+                val ly = h * scanY
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            statusColor.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.45f),
+                            statusColor.copy(alpha = 0.36f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(0f, ly),
+                    end = Offset(w, ly),
+                    strokeWidth = 1.2.dp.toPx()
+                )
+            }
 
             drawHudCorners(
                 color = statusColor.copy(alpha = 0.82f),
@@ -636,18 +631,13 @@ fun LiveOpsTerminalCard(
 
     LaunchedEffect(fullText, scanCycle) {
         visibleChars = 0
-        val step = 2
+        cursorVisible = true
+        val step = 4
         while (visibleChars < fullText.length) {
             visibleChars = (visibleChars + step).coerceAtMost(fullText.length)
             delay(18L)
         }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            cursorVisible = !cursorVisible
-            delay(520L)
-        }
+        cursorVisible = false
     }
 
     val shown = remember(fullText, visibleChars) {

@@ -100,35 +100,47 @@ fun ClusterHealthHeroCard(
 ) {
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
-    val infiniteTransition = rememberInfiniteTransition(label = "clusterHeroMotion")
-
-    val radarAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isTesting || isExtracting) 2600 else 8500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "clusterRadarAngle"
-    )
-    val counterOrbit by infiniteTransition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "clusterCounterOrbit"
-    )
-    val scanY by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isExtracting) 2000 else 4400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "clusterScanY"
-    )
+    val isClusterActive = isTesting || isExtracting
+    val radarAngle: Float
+    val counterOrbit: Float
+    val scanY: Float
+    if (isClusterActive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "clusterHeroMotion")
+        val aRadar by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "clusterRadarAngle"
+        )
+        val aCounter by infiniteTransition.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "clusterCounterOrbit"
+        )
+        val aScanY by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = if (isExtracting) 2000 else 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "clusterScanY"
+        )
+        radarAngle = aRadar
+        counterOrbit = aCounter
+        scanY = aScanY
+    } else {
+        radarAngle = 0f
+        counterOrbit = 0f
+        scanY = -1f
+    }
     val animatedRatio by animateFloatAsState(
         targetValue = healthRatio.coerceIn(0f, 1f),
         animationSpec = tween(700, easing = FastOutSlowInEasing),
@@ -190,22 +202,24 @@ fun ClusterHealthHeroCard(
                 center = Offset(w * 0.2f, h * 0.42f)
             )
 
-            // Horizontal laser scanline
-            val ly = h * scanY
-            drawLine(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        statusColor.copy(alpha = 0.28f),
-                        Color.White.copy(alpha = 0.34f),
-                        statusColor.copy(alpha = 0.28f),
-                        Color.Transparent
-                    )
-                ),
-                start = Offset(0f, ly),
-                end = Offset(w, ly),
-                strokeWidth = 1.dp.toPx()
-            )
+            // Horizontal laser scanline (active scan/sync only)
+            if (isClusterActive && scanY >= 0f) {
+                val ly = h * scanY
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            statusColor.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.34f),
+                            statusColor.copy(alpha = 0.28f),
+                            Color.Transparent
+                        )
+                    ),
+                    start = Offset(0f, ly),
+                    end = Offset(w, ly),
+                    strokeWidth = 1.dp.toPx()
+                )
+            }
 
             drawHudCorners(
                 color = statusColor.copy(alpha = 0.78f),
@@ -230,7 +244,7 @@ fun ClusterHealthHeroCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    BreathingStatusDot(color = statusColor, size = 7.dp)
+                    BreathingStatusDot(color = statusColor, size = 7.dp, isActive = isClusterActive)
                     Text(
                         text = when {
                             isExtracting -> "HARVEST // SYNCING"
@@ -589,7 +603,7 @@ fun LiveTunnelActiveStrip(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        BreathingStatusDot(color = accent, size = 6.dp)
+                        BreathingStatusDot(color = accent, size = 6.dp, isActive = true)
                         Text(
                             text = if (isConnected) "TUNNEL ACTIVE" else "CONNECTING...",
                             color = accent,

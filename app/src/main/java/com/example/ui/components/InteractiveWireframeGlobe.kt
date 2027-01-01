@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -157,34 +151,9 @@ fun InteractiveWireframeGlobe(
     var dragYawDeg by remember { mutableFloatStateOf(-18f) }
     var dragPitchDeg by remember { mutableFloatStateOf(26f) }
 
-    val transition = rememberInfiniteTransition(label = "globeOrbit")
-    val autoSpinDeg by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 48000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "globeAutoSpin"
-    )
-    val arcPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "globeArcPulse"
-    )
-    val pulseScale by transition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "globeNodePulse"
-    )
+    val autoSpinDeg = 0f
+    val arcPhase = 0.5f
+    val pulseScale = 1f
 
     // Precompute sphere wireframe dot grid once (zero allocations inside onDraw!)
     val spherePoints = remember {

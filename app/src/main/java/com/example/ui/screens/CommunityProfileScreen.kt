@@ -9,13 +9,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -160,52 +154,11 @@ fun CommunityProfileScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "cyberProfileMotion")
-    val breath by infiniteTransition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cyberBreath"
-    )
-    val floatBob by infiniteTransition.animateFloat(
-        initialValue = -2.2f,
-        targetValue = 2.2f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cyberBob"
-    )
-    val planeTilt by infiniteTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cyberPlaneTilt"
-    )
-    val rubikaTilt by infiniteTransition.animateFloat(
-        initialValue = -4f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cyberRubikaTilt"
-    )
-    val shimmerX by infiniteTransition.animateFloat(
-        initialValue = -0.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "cyberShimmer"
-    )
+    val breath = 1f
+    val floatBob = 0f
+    val planeTilt = 0f
+    val rubikaTilt = 0f
+    val shimmerX = -2f
 
     val totalSessionBytes = telemetry.downlinkTotalBytes + telemetry.uplinkTotalBytes
     val terminalLines = remember(
@@ -809,18 +762,20 @@ private fun AnimatedRubikaSquircle(
                 .padding(2.dp)
                 .clip(RoundedCornerShape(11.dp))
         )
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val sx = size.width * shimmerX
-            drawLine(
-                brush = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.44f), Color.Transparent),
+        if (shimmerX in -0.6f..1.6f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val sx = size.width * shimmerX
+                drawLine(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.44f), Color.Transparent),
+                        start = Offset(sx - size.width * 0.3f, 0f),
+                        end = Offset(sx + size.width * 0.1f, size.height)
+                    ),
                     start = Offset(sx - size.width * 0.3f, 0f),
-                    end = Offset(sx + size.width * 0.1f, size.height)
-                ),
-                start = Offset(sx - size.width * 0.3f, 0f),
-                end = Offset(sx + size.width * 0.1f, size.height),
-                strokeWidth = size.width * 0.28f
-            )
+                    end = Offset(sx + size.width * 0.1f, size.height),
+                    strokeWidth = size.width * 0.28f
+                )
+            }
         }
     }
 }

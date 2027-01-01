@@ -52,6 +52,7 @@ import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.vpn.TunnelHealthStatus
+import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnTelemetry
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -175,25 +176,36 @@ fun WorldExitArcMapCard(
         TunnelHealthStatus.IDLE -> AppleTeal
     }
 
-    val motion = rememberInfiniteTransition(label = "worldArcMotion")
-    val pulseT by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "arcPulseT"
-    )
-    val radarPhase by motion.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "destRadar"
-    )
+    val isActiveTunnel = telemetry.state == VpnConnectionState.CONNECTED ||
+        telemetry.state == VpnConnectionState.CONNECTING
+    val pulseT: Float
+    val radarPhase: Float
+    if (isActiveTunnel) {
+        val motion = rememberInfiniteTransition(label = "worldArcMotion")
+        val aPulseT by motion.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "arcPulseT"
+        )
+        val aRadarPhase by motion.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "destRadar"
+        )
+        pulseT = aPulseT
+        radarPhase = aRadarPhase
+    } else {
+        pulseT = 0.5f
+        radarPhase = 0f
+    }
 
     Box(
         modifier = modifier
@@ -226,7 +238,7 @@ fun WorldExitArcMapCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BreathingStatusDot(color = accent, size = 6.dp)
+                    BreathingStatusDot(color = accent, size = 6.dp, isActive = isActiveTunnel)
                     Text(
                         text = when {
                             originCode.isNotBlank() && exitCode.isNotBlank() -> "GEO-LINK // $originCode → $exitCode"

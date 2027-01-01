@@ -41,3 +41,41 @@
   - Replaced `"SHIELD"` with `"ADBLOCK"` in `VpnSettings.engineSummary`.
 - **Tests**:
   - Updated `SingBoxConfigBuilderTest.kt` for loopback inbound, `proxy` selector, no `independent_cache`, core >= 1.15 `record_fragment`/TUN stack omission, and LAN authentication.
+
+### Phase 2: Dependencies, Performance, R8, Testing & CI
+- **Dependencies & build cleanup (§2.1, §2.4)**:
+  - Removed unused plugins (`ksp`, `secrets`, `google-services`) and unused dependencies from `build.gradle.kts` / `app/build.gradle.kts`.
+  - Updated `okhttp` and `logging-interceptor` to `4.12.0` (`restricted_check`: allowed).
+  - Updated `composeBom` to `2026.06.01` (`ui:1.11.4`, `material3:1.4.0`, `core-ktx:1.18.0`; `restricted_check`: allowed). **Note**: `compose-bom:2026.08.00` through `2026.12.00` require `compileSdk >= 37`, while this project targets `compileSdk 36.1`, so `2026.06.01` is the latest compatible BOM.
+  - Added `androidx.profileinstaller:1.4.1` (`restricted_check`: allowed), `detekt:1.23.8`, and `ktlint:15.0.1` (both configured with `ignoreFailures = true` as baseline).
+- **R8, ProGuard & Baseline Profile (§2.1)**:
+  - Enabled `isMinifyEnabled = true` and `isShrinkResources = true` on `release` (kept `false` on `debug`).
+  - Updated `app/proguard-rules.pro` for `go.**`, `io.nekohasekai.libbox.**`, `com.example.vpn/model/data`, `MainActivity`, `HivaVpnWidgetProvider`, OkHttp, ZXing, and ProfileInstaller.
+  - Added manual startup profile rules in `app/src/main/baseline-prof.txt` (no emulator/macrobenchmark is available in this container).
+- **Compose performance & idle animation gating (§2.2)**:
+  - Removed or gated all idle `rememberInfiniteTransition` usages across the UI (`LaunchSplash2027`, `LiquidGlassModifier`, `AmbientBackdrop2027`, `ShimmerAndAura`, `VpnOrbHero`, `LiveTrafficWaveChart`, `InteractiveWireframeGlobe`, `WorldExitArcMapCard`, `VpnControlCard`, `CyberDiagnosticVisuals`, `CyberConfigsVisuals`, `CyberVpnVisuals`, `CyberExtractorVisuals`, `CyberProfileVisuals`, `CommunityProfileScreen`, `CyberPowerToolsSheet`, `NetworkDiagnosticScreen`).
+  - Restricted `agslLiquidGlass` to single-layer surfaces only (`MainAppContent` nav dock and `ConfigDetailSheet` overlay).
+  - Removed per-card accelerometer listeners in `GyroParallaxSheen` and switched to cached static `drawWithCache`.
+  - Scoped `PingHistoryTracker` collection in `ConfigCard` and `ConfigDetailSheet` to keyed per-node flows with pruning (`PingHistoryTracker.prune`).
+  - Moved `LivePingSparkline` width measurement out of `Canvas` into `onSizeChanged`; hoisted `PathMeasure()` in `CyberExtractorVisuals`; guarded `LaunchSplash2027.onFinished` to fire once (<= 680ms).
+  - Offloaded `LanShareHelper.generateQrBitmap` and `BackupManager.importJson` to `Dispatchers.Default` and converted core logs in `CyberPowerToolsSheet` to `LazyColumn`.
+- **Parser bug fix uncovered by Phase 2 tests**:
+  - Updated `ConfigParser.kt` to parse standard multi-line indented block-style Clash YAML `proxies:` entries (in addition to inline flow objects), respect entry indentation for nested lists like `alpn`, default `trojan` to TLS unless `tls: false`, and prevent hyphenated YAML keys (e.g., `grpc-service-name`) from colliding with shorter keys (`name`).
+- **Tests (§2.3)**:
+  - Removed template tests (`ExampleUnitTest.kt`, `ExampleRobolectricTest.kt`, `GreetingScreenshotTest.kt`).
+  - Expanded `SingBoxConfigBuilderTest.kt` (12 tests covering all 10 protocols + `rawOutboundJson`).
+  - Expanded `ConfigParserTest.kt` (6 tests including sing-box JSON and Clash YAML metadata preservation).
+  - Added `Phase1SecurityAndUtilsTest.kt` (4 tests for MTU clamping, LAN port guard, DNS spoof detection, clean IP URI rewriting).
+  - Added `HivaScreenshotTest.kt` (2 Roborazzi screenshot tests on `@Config(sdk = [36])`).
+  - Kept `CountryDetectionTest.kt` (4 tests).
+- **Asset cleanup & CI upgrade (§2.4)**:
+  - Deleted unused drawables (`app_logo.jpg`, `app_logo_hiva.jpg`, `app_logo_hiva_1789994341842.jpg`), stale `build-outputs/app-debug.apk`, and unreferenced `src/assets/images/*.jpg`. Kept `public/assets/aistudio/` because it stores the user's master specification attachment.
+  - Updated `.gitignore` to exclude `build-outputs/`, `*.apk`, `*.aab`, `*.jks`, `*.keystore`.
+  - Upgraded `.github/workflows/build-apk.yml` to run `build-debug` (`testDebugUnitTest`, `lintDebug`, `assembleDebug`) and `build-release` (decodes temporary keystore from `KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`, builds `assembleRelease`, cleans up keystore `if: always()`, attaches to GitHub Release on `v*` tags).
+- **Verification results**:
+  - `compile_applet`: **succeeded**.
+  - `./gradlew :app:testDebugUnitTest`: **28/28 passed** (`ConfigParserTest` 6, `CountryDetectionTest` 4, `HivaScreenshotTest` 2, `Phase1SecurityAndUtilsTest` 4, `SingBoxConfigBuilderTest` 12).
+  - `./gradlew :app:detekt`: completed (`ignoreFailures = true`), **262** baseline findings reported in `app/build/reports/detekt/detekt.xml`.
+  - `./gradlew :app:ktlintCheck`: completed (`ignoreFailures = true`), **4,617** baseline formatting lines across main/test/androidTest/kts reports.
+  - **Honest limitations**: Official SagerNet `libbox.aar` remains unavailable in this container (`net.clever-vpn:libbox-android:2.1.6` still in use); GPU idle frame timings and Macrobenchmark baseline profile generation cannot run without a real device/emulator; signed release APK requires configuring GitHub Secrets in CI.
+

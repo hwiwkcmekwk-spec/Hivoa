@@ -340,4 +340,78 @@ class SingBoxConfigBuilderTest {
         assertEquals("auto-best", outbounds.getJSONObject(1).getString("tag"))
         assertEquals(2, outbounds.getJSONObject(1).getJSONArray("outbounds").length())
     }
+
+    @Test
+    fun anyTlsSocksSshAndWireGuardEndpointBuildProperly() {
+        val anyTls = ProxyConfig(
+            id = "31",
+            name = "AnyTLS",
+            protocol = ProtocolType.ANYTLS,
+            server = "any.example.com",
+            port = 443,
+            rawUri = "anytls://anyPass@any.example.com:443?sni=any.example.com&fp=chrome#AnyTLS"
+        )
+        val anyOut = findOutboundByType(JSONObject(SingBoxConfigBuilder.buildConfigJson(anyTls)), "anytls")
+        assertEquals("anyPass", anyOut.getString("password"))
+        assertEquals("any.example.com", anyOut.getJSONObject("tls").getString("server_name"))
+
+        val socks = ProxyConfig(
+            id = "32",
+            name = "SOCKS5",
+            protocol = ProtocolType.SOCKS,
+            server = "socks.example.com",
+            port = 1080,
+            rawUri = "socks5://alice:bobPass@socks.example.com:1080#SOCKS5"
+        )
+        val socksOut = findOutboundByType(JSONObject(SingBoxConfigBuilder.buildConfigJson(socks)), "socks")
+        assertEquals("5", socksOut.getString("version"))
+        assertEquals("alice", socksOut.getString("username"))
+        assertEquals("bobPass", socksOut.getString("password"))
+
+        val ssh = ProxyConfig(
+            id = "33",
+            name = "SSH",
+            protocol = ProtocolType.SSH,
+            server = "ssh.example.com",
+            port = 22,
+            rawUri = "ssh://ops:sshSecret@ssh.example.com:22#SSH"
+        )
+        val sshOut = findOutboundByType(JSONObject(SingBoxConfigBuilder.buildConfigJson(ssh)), "ssh")
+        assertEquals("ops", sshOut.getString("user"))
+        assertEquals("sshSecret", sshOut.getString("password"))
+
+        val wg = ProxyConfig(
+            id = "34",
+            name = "WG",
+            protocol = ProtocolType.WIREGUARD,
+            server = "162.159.192.1",
+            port = 2408,
+            rawUri = "wg://privKey123=@162.159.192.1:2408?publickey=pubKey456=&address=172.16.0.2/32&reserved=1,2,3#WG"
+        )
+        val wgRoot = JSONObject(SingBoxConfigBuilder.buildConfigJson(wg))
+        val endpoints = wgRoot.getJSONArray("endpoints")
+        assertEquals(1, endpoints.length())
+        val ep = endpoints.getJSONObject(0)
+        assertEquals("wireguard", ep.getString("type"))
+        assertEquals("privKey123=", ep.getString("private_key"))
+        assertEquals("pubKey456=", ep.getJSONArray("peers").getJSONObject(0).getString("public_key"))
+    }
+
+    @Test
+    fun rawOutboundJsonIsPreservedInBuiltConfig() {
+        val raw = """{"type":"vless","tag":"ignored","server":"edge.example.com","server_port":443,"uuid":"44444444-4444-4444-4444-444444444444","tls":{"enabled":true,"server_name":"sni.example.com"},"transport":{"type":"ws","path":"/custom","headers":{"Host":"cdn.example.com"}}}"""
+        val cfg = ProxyConfig(
+            id = "40",
+            name = "Raw",
+            protocol = ProtocolType.VLESS,
+            server = "edge.example.com",
+            port = 443,
+            rawUri = "vless://44444444-4444-4444-4444-444444444444@edge.example.com:443#Raw",
+            rawOutboundJson = raw
+        )
+        val out = findOutboundByType(JSONObject(SingBoxConfigBuilder.buildConfigJson(cfg)), "vless")
+        assertEquals("edge.example.com", out.getString("server"))
+        assertEquals("sni.example.com", out.getJSONObject("tls").getString("server_name"))
+        assertEquals("/custom", out.getJSONObject("transport").getString("path"))
+    }
 }

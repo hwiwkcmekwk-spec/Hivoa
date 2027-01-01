@@ -91,19 +91,25 @@ fun TunnelPipelineStrip(
         label = "pipelineLinkColor"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "pipelinePackets")
-    val packetT by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (state == VpnConnectionState.CONNECTING) 1100 else 2200,
-                easing = LinearEasing
+    val packetT: Float
+    if (isLive) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pipelinePackets")
+        val aPacket by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = if (state == VpnConnectionState.CONNECTING) 1100 else 2200,
+                    easing = LinearEasing
+                ),
+                repeatMode = RepeatMode.Restart
             ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pipelinePacketT"
-    )
+            label = "pipelinePacketT"
+        )
+        packetT = aPacket
+    } else {
+        packetT = 0f
+    }
 
     val tunLabel = settings.stackMode.name
     val cipherLabel = if (isLive) {
@@ -167,7 +173,7 @@ fun TunnelPipelineStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BreathingStatusDot(color = linkColor, size = 6.dp)
+                    BreathingStatusDot(color = linkColor, size = 6.dp, isActive = isLive)
                     Text(
                         text = when (state) {
                             VpnConnectionState.CONNECTED -> "ROUTE // ENCRYPTED"
@@ -327,7 +333,7 @@ fun ActiveExitCountryBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    BreathingStatusDot(color = AppleGreen, size = 6.dp)
+                    BreathingStatusDot(color = AppleGreen, size = 6.dp, isActive = true)
                     Text(
                         text = if (telemetry.exitFlagVerified) "EXIT // VERIFIED" else "EXIT // ACTIVE",
                         color = AppleGreen,
