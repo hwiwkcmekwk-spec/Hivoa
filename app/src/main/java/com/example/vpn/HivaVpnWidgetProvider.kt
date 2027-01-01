@@ -86,7 +86,7 @@ class HivaVpnWidgetProvider : AppWidgetProvider() {
             val rateLine = if (telemetry.state == VpnConnectionState.CONNECTED) {
                 "↓ ${VpnStateHolder.formatRate(telemetry.downlinkBytesPerSec)}  ↑ ${VpnStateHolder.formatRate(telemetry.uplinkBytesPerSec)}"
             } else {
-                telemetry.activeEngineLabel.ifBlank { "sing-box 1.12 · READY" }
+                telemetry.activeEngineLabel.ifBlank { "${CoreVersionInfo.displayVersion()} · آماده" }
             }
 
             views.setTextColor(R.id.widget_status_dot, dotColor)

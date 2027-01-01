@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.security.SecureRandom
 
 enum class TunStackMode(val id: String, val label: String, val subtitle: String) {
     MIXED("mixed", "Mixed (توربو)", "سرعت کرنل برای TCP + پایداری gVisor برای UDP"),
@@ -82,13 +83,17 @@ data class VpnSettings(
     val utlsFingerprint: String = "chrome",
     val enableIpv6: Boolean = false,
     val excludedPackages: Set<String> = emptySet(),
-    // v7.0 Karing/Hiddify-Inspired Power Options
     val enableEch: Boolean = false,
     val echQueryDomain: String = "cloudflare-ech.com",
     val enableAdBlock: Boolean = false,
     val customDnsUrl: String = "https://1.1.1.1/dns-query",
     val enableLanShare: Boolean = false,
-    val lanProxyPort: Int = 10809,
+    val lanProxyPort: Int = 0,
+    val lanProxyUser: String = "hiva",
+    val lanProxyPass: String = "",
+    val enableKillSwitch: Boolean = false,
+    val renameConfigsToAppName: Boolean = false,
+    val useMirrorsForCustomSub: Boolean = false,
     val multiHopEnabled: Boolean = false,
     val chainRelayConfigId: String = "",
     val pinnedConfigIds: Set<String> = emptySet(),
@@ -149,11 +154,12 @@ data class VpnSettings(
             activePresetId = preset.id
         )
     }
+
     val effectiveMtu: Int
-        get() = if (stackMode == TunStackMode.GVISOR) mtu.coerceIn(1280, 1500) else mtu.coerceIn(1280, 9000)
+        get() = clampMtu(mtu, stackMode)
 
     val effectiveLanPort: Int
-        get() = lanProxyPort.coerceIn(1024, 65535)
+        get() = if (lanProxyPort in 1025..65535 && lanProxyPort != 10811) lanProxyPort else 10809
 
     val engineSummary: String
         get() = buildString {
@@ -161,9 +167,36 @@ data class VpnSettings(
             append(" · ")
             append(if (dnsMode == DnsMode.FAKE_IP) "FakeIP" else "DoH")
             if (enableEch) append(" · ECH")
-            if (enableAdBlock) append(" · SHIELD")
+            if (enableAdBlock) append(" · ADBLOCK")
+            if (enableKillSwitch) append(" · KILL")
             if (multiHopEnabled && chainRelayConfigId.isNotBlank()) append(" · HOP2")
         }
+
+    companion object {
+        private const val PASS_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+        private val secureRandom = SecureRandom()
+
+        fun clampMtu(rawMtu: Int, stackMode: TunStackMode): Int {
+            return if (stackMode == TunStackMode.GVISOR) {
+                rawMtu.coerceIn(1280, 1500)
+            } else {
+                rawMtu.coerceIn(1280, 9000)
+            }
+        }
+
+        fun generateRandomLanPort(): Int {
+            val port = 20000 + secureRandom.nextInt(30000)
+            return if (port == 10811) port + 1 else port
+        }
+
+        fun generateRandomPassword(length: Int = 14): String {
+            return buildString(length) {
+                repeat(length) {
+                    append(PASS_CHARS[secureRandom.nextInt(PASS_CHARS.length)])
+                }
+            }
+        }
+    }
 }
 
 object VpnSettingsStore {
@@ -187,6 +220,11 @@ object VpnSettingsStore {
     private const val KEY_CUSTOM_DNS = "custom_dns_url"
     private const val KEY_LAN_SHARE = "enable_lan_share"
     private const val KEY_LAN_PORT = "lan_proxy_port"
+    private const val KEY_LAN_USER = "lan_proxy_user"
+    private const val KEY_LAN_PASS = "lan_proxy_pass"
+    private const val KEY_KILL_SWITCH = "enable_kill_switch"
+    private const val KEY_RENAME_TO_APP = "rename_configs_to_app_name"
+    private const val KEY_CUSTOM_MIRRORS = "use_mirrors_for_custom_sub"
     private const val KEY_MULTI_HOP = "multi_hop_enabled"
     private const val KEY_CHAIN_RELAY_ID = "chain_relay_config_id"
     private const val KEY_PINNED_IDS = "pinned_config_ids"
@@ -205,7 +243,6 @@ object VpnSettingsStore {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_STACK)) {
-            // One-time clean migration to Karing/Hiddify-proven MIXED + FakeIP + MTU 1400 defaults
             val legacy = appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             val fallbackLegacy = appCtx.getSharedPreferences(FALLBACK_LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
             val src = if (legacy.contains(KEY_STACK)) legacy else fallbackLegacy
@@ -213,44 +250,31 @@ object VpnSettingsStore {
                 autoBestMode = src.getBoolean(KEY_AUTO_BEST, true),
                 excludedPackages = src.getStringSet(KEY_EXCLUDED, emptySet())?.toSet() ?: emptySet(),
                 pinnedConfigIds = src.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
-                autoSyncHours = src.getInt(KEY_AUTO_SYNC_HOURS, 0)
+                autoSyncHours = src.getInt(KEY_AUTO_SYNC_HOURS, 0),
+                lanProxyPort = VpnSettings.generateRandomLanPort(),
+                lanProxyUser = "hiva",
+                lanProxyPass = VpnSettings.generateRandomPassword()
             )
             _settings.value = clean
-            prefs.edit()
-                .putBoolean(KEY_AUTO_BEST, clean.autoBestMode)
-                .putString(KEY_STACK, clean.stackMode.id)
-                .putString(KEY_DNS, clean.dnsMode.id)
-                .putString(KEY_ROUTING, clean.routingMode.id)
-                .putInt(KEY_MTU, clean.mtu)
-                .putBoolean(KEY_TFO, false)
-                .putBoolean(KEY_MUX, false)
-                .putBoolean(KEY_FRAGMENT, false)
-                .putString(KEY_FP, clean.utlsFingerprint)
-                .putBoolean(KEY_IPV6, false)
-                .putStringSet(KEY_EXCLUDED, clean.excludedPackages)
-                .putBoolean(KEY_ECH, false)
-                .putString(KEY_ECH_DOMAIN, clean.echQueryDomain)
-                .putBoolean(KEY_ADBLOCK, false)
-                .putString(KEY_CUSTOM_DNS, clean.customDnsUrl)
-                .putBoolean(KEY_LAN_SHARE, false)
-                .putInt(KEY_LAN_PORT, clean.effectiveLanPort)
-                .putBoolean(KEY_MULTI_HOP, false)
-                .putString(KEY_CHAIN_RELAY_ID, "")
-                .putStringSet(KEY_PINNED_IDS, clean.pinnedConfigIds)
-                .putInt(KEY_AUTO_SYNC_HOURS, clean.autoSyncHours)
-                .putString(KEY_ACTIVE_PRESET, clean.activePresetId)
-                .apply()
+            persist(appCtx, clean)
             return
         }
         val stackId = prefs.getString(KEY_STACK, TunStackMode.MIXED.id)
         val dnsId = prefs.getString(KEY_DNS, DnsMode.FAKE_IP.id)
         val routeId = prefs.getString(KEY_ROUTING, RoutingMode.SMART_BYPASS.id)
-        _settings.value = VpnSettings(
+        val stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.MIXED
+        val savedMtu = prefs.getInt(KEY_MTU, 1400)
+        val savedLanPort = prefs.getInt(KEY_LAN_PORT, 0)
+        val savedLanPass = prefs.getString(KEY_LAN_PASS, "").orEmpty()
+        val effectiveLanPort = if (savedLanPort in 1025..65535 && savedLanPort != 10811) savedLanPort else VpnSettings.generateRandomLanPort()
+        val effectiveLanPass = savedLanPass.ifBlank { VpnSettings.generateRandomPassword() }
+
+        val loadedSettings = VpnSettings(
             autoBestMode = prefs.getBoolean(KEY_AUTO_BEST, true),
-            stackMode = TunStackMode.entries.firstOrNull { it.id == stackId } ?: TunStackMode.MIXED,
+            stackMode = stackMode,
             dnsMode = DnsMode.entries.firstOrNull { it.id == dnsId } ?: DnsMode.FAKE_IP,
             routingMode = RoutingMode.entries.firstOrNull { it.id == routeId } ?: RoutingMode.SMART_BYPASS,
-            mtu = prefs.getInt(KEY_MTU, 1400).coerceIn(1280, 1500),
+            mtu = VpnSettings.clampMtu(savedMtu, stackMode),
             tcpFastOpen = prefs.getBoolean(KEY_TFO, false),
             enableMultiplex = prefs.getBoolean(KEY_MUX, false),
             enableTlsFragment = prefs.getBoolean(KEY_FRAGMENT, false),
@@ -262,19 +286,42 @@ object VpnSettingsStore {
             enableAdBlock = prefs.getBoolean(KEY_ADBLOCK, false),
             customDnsUrl = prefs.getString(KEY_CUSTOM_DNS, "https://1.1.1.1/dns-query") ?: "https://1.1.1.1/dns-query",
             enableLanShare = prefs.getBoolean(KEY_LAN_SHARE, false),
-            lanProxyPort = prefs.getInt(KEY_LAN_PORT, 10809),
+            lanProxyPort = effectiveLanPort,
+            lanProxyUser = prefs.getString(KEY_LAN_USER, "hiva").orEmpty().ifBlank { "hiva" },
+            lanProxyPass = effectiveLanPass,
+            enableKillSwitch = prefs.getBoolean(KEY_KILL_SWITCH, false),
+            renameConfigsToAppName = prefs.getBoolean(KEY_RENAME_TO_APP, false),
+            useMirrorsForCustomSub = prefs.getBoolean(KEY_CUSTOM_MIRRORS, false),
             multiHopEnabled = prefs.getBoolean(KEY_MULTI_HOP, false),
             chainRelayConfigId = prefs.getString(KEY_CHAIN_RELAY_ID, "") ?: "",
             pinnedConfigIds = prefs.getStringSet(KEY_PINNED_IDS, emptySet())?.toSet() ?: emptySet(),
             autoSyncHours = prefs.getInt(KEY_AUTO_SYNC_HOURS, 0),
             activePresetId = prefs.getString(KEY_ACTIVE_PRESET, ConnectionPreset.TURBO_SPEED.id) ?: ConnectionPreset.TURBO_SPEED.id
         )
+        _settings.value = loadedSettings
+        if (savedLanPort != effectiveLanPort || savedLanPass.isBlank()) {
+            persist(appCtx, loadedSettings)
+        }
     }
 
     fun update(context: Context, transform: (VpnSettings) -> VpnSettings) {
-        val next = transform(_settings.value)
-        _settings.value = next
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val transformed = transform(_settings.value)
+        val normalized = transformed.copy(
+            mtu = VpnSettings.clampMtu(transformed.mtu, transformed.stackMode),
+            lanProxyPort = if (transformed.lanProxyPort in 1025..65535 && transformed.lanProxyPort != 10811) {
+                transformed.lanProxyPort
+            } else {
+                VpnSettings.generateRandomLanPort()
+            },
+            lanProxyUser = transformed.lanProxyUser.trim().ifBlank { "hiva" },
+            lanProxyPass = transformed.lanProxyPass.ifBlank { VpnSettings.generateRandomPassword() }
+        )
+        _settings.value = normalized
+        persist(context.applicationContext, normalized)
+    }
+
+    private fun persist(appCtx: Context, next: VpnSettings) {
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putBoolean(KEY_AUTO_BEST, next.autoBestMode)
             .putString(KEY_STACK, next.stackMode.id)
@@ -292,7 +339,12 @@ object VpnSettingsStore {
             .putBoolean(KEY_ADBLOCK, next.enableAdBlock)
             .putString(KEY_CUSTOM_DNS, next.customDnsUrl)
             .putBoolean(KEY_LAN_SHARE, next.enableLanShare)
-            .putInt(KEY_LAN_PORT, next.effectiveLanPort)
+            .putInt(KEY_LAN_PORT, next.lanProxyPort)
+            .putString(KEY_LAN_USER, next.lanProxyUser)
+            .putString(KEY_LAN_PASS, next.lanProxyPass)
+            .putBoolean(KEY_KILL_SWITCH, next.enableKillSwitch)
+            .putBoolean(KEY_RENAME_TO_APP, next.renameConfigsToAppName)
+            .putBoolean(KEY_CUSTOM_MIRRORS, next.useMirrorsForCustomSub)
             .putBoolean(KEY_MULTI_HOP, next.multiHopEnabled)
             .putString(KEY_CHAIN_RELAY_ID, next.chainRelayConfigId)
             .putStringSet(KEY_PINNED_IDS, next.pinnedConfigIds)

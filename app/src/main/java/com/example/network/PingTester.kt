@@ -699,17 +699,45 @@ object PingTester {
         }
     }
 
+    /**
+     * Honest Gemini API reachability probe routed strictly THROUGH the active sing-box
+     * loopback mixed inbound (127.0.0.1:10811). Only call when VPN is connected.
+     */
+    suspend fun testGeminiThroughTunnel(timeoutMs: Long = 5000L): Pair<GeminiStatus, Long> =
+        withContext(Dispatchers.IO) {
+            try {
+                val client = TunnelHttpClient.shortTimeoutClient(timeoutMs)
+                val req = okhttp3.Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models")
+                    .head()
+                    .header("User-Agent", "HivaConfig")
+                    .build()
+                val start = System.currentTimeMillis()
+                client.newCall(req).execute().use { resp ->
+                    val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
+                    val code = resp.code
+                    if (code in 200..499 && code != 451) {
+                        Pair(GeminiStatus.SUPPORTED, elapsed)
+                    } else {
+                        Pair(GeminiStatus.UNSUPPORTED, -1L)
+                    }
+                }
+            } catch (_: Exception) {
+                Pair(GeminiStatus.UNSUPPORTED, -1L)
+            }
+        }
+
     private fun isIpv4(s: String): Boolean {
         return s.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$"""))
     }
 
-    private fun isDnsSpoofed(ipStr: String): Boolean {
-        return ipStr.startsWith("10.10.") ||
+    internal fun isDnsSpoofed(ipStr: String): Boolean {
+        return ipStr.startsWith("10.10.34.") ||
+            ipStr.startsWith("10.10.35.") ||
+            ipStr.startsWith("10.10.36.") ||
+            ipStr.startsWith("10.10.") ||
             ipStr == "127.0.0.1" ||
-            ipStr == "0.0.0.0" ||
-            ipStr == "10.10.34.34" ||
-            ipStr == "10.10.34.35" ||
-            ipStr == "10.10.34.36"
+            ipStr == "0.0.0.0"
     }
 
     private fun isFilteringBlockPage(response: String): Boolean {

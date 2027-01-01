@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.BuildConfig
 import com.example.model.GeminiStatus
 import com.example.model.PingStatus
 import com.example.model.ProxyConfig
@@ -249,6 +250,7 @@ object ConfigRepository {
     suspend fun fetchFromUrlResult(
         url: String,
         maxNodes: Int = 250,
+        useMirrors: Boolean = true,
         retryPolicy: RetryPolicy = RetryPolicy(maxAttempts = 2, initialDelayMs = 300L, maxDelayMs = 1800L)
     ): AppResult<FetchedSubscription> = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
@@ -258,14 +260,14 @@ object ConfigRepository {
             )
         }
 
-        val candidateUrls = buildCandidateUrls(cleanUrl)
+        val candidateUrls = if (useMirrors) buildCandidateUrls(cleanUrl) else listOf(cleanUrl)
         var lastError: AppError? = null
 
         candidateUrls.forEachIndexed { idx, candidate ->
             val attemptResult = withExponentialBackoff(policy = retryPolicy) {
                 val request = Request.Builder()
                     .url(candidate)
-                    .header("User-Agent", "v2rayNG/1.9.16 (Android 15; HivaConfig/2027)")
+                    .header("User-Agent", "HivaConfig/${BuildConfig.VERSION_NAME}")
                     .header("Accept", "text/plain,*/*")
                     .header("Cache-Control", "no-cache")
                     .build()
@@ -332,18 +334,22 @@ object ConfigRepository {
     /**
      * Fetches configs from a URL trying multiple CDN mirrors with proper response closing.
      */
-    suspend fun fetchFromUrl(url: String, maxNodes: Int = 250): List<ProxyConfig> =
-        fetchFromUrlDetailed(url, maxNodes).first
+    suspend fun fetchFromUrl(url: String, maxNodes: Int = 250, useMirrors: Boolean = true): List<ProxyConfig> =
+        fetchFromUrlDetailed(url, maxNodes, useMirrors).first
 
-    suspend fun fetchFromUrlWithMeta(url: String, maxNodes: Int = 250): Triple<List<ProxyConfig>, Boolean, SubscriptionMeta?> {
-        return when (val result = fetchFromUrlResult(url, maxNodes)) {
+    suspend fun fetchFromUrlWithMeta(
+        url: String,
+        maxNodes: Int = 250,
+        useMirrors: Boolean = true
+    ): Triple<List<ProxyConfig>, Boolean, SubscriptionMeta?> {
+        return when (val result = fetchFromUrlResult(url, maxNodes, useMirrors = useMirrors)) {
             is AppResult.Success -> Triple(result.data.configs, result.data.usedMirror, result.data.meta)
             is AppResult.Failure -> throw result.error.toException()
         }
     }
 
-    suspend fun fetchFromUrlDetailed(url: String, maxNodes: Int = 250): Pair<List<ProxyConfig>, Boolean> {
-        val (nodes, usedMirror, _) = fetchFromUrlWithMeta(url, maxNodes)
+    suspend fun fetchFromUrlDetailed(url: String, maxNodes: Int = 250, useMirrors: Boolean = true): Pair<List<ProxyConfig>, Boolean> {
+        val (nodes, usedMirror, _) = fetchFromUrlWithMeta(url, maxNodes, useMirrors = useMirrors)
         return nodes to usedMirror
     }
 
@@ -354,8 +360,10 @@ object ConfigRepository {
     suspend fun fetchFromAllSources(
         sources: List<ConfigSource> = defaultSources,
         perSourceLimit: Int = 80,
+        useMirrorsForCustom: Boolean = false,
         onSourceUpdate: (SourceFetchResult) -> Unit = {}
     ): AggregateFetchResult = withContext(Dispatchers.IO) {
+        val builtInIds = defaultSources.map { it.id }.toSet()
         val semaphore = Semaphore(4)
         val results = coroutineScope {
             sources.map { source ->
@@ -363,7 +371,12 @@ object ConfigRepository {
                     semaphore.withPermit {
                         onSourceUpdate(SourceFetchResult(source.id, source.name, SourceFetchState.LOADING))
                         try {
-                            val (nodes, usedMirror, meta) = fetchFromUrlWithMeta(source.url, maxNodes = perSourceLimit)
+                            val allowMirrors = source.id in builtInIds || useMirrorsForCustom
+                            val (nodes, usedMirror, meta) = fetchFromUrlWithMeta(
+                                url = source.url,
+                                maxNodes = perSourceLimit,
+                                useMirrors = allowMirrors
+                            )
                             val ok = SourceFetchResult(
                                 sourceId = source.id,
                                 sourceName = source.name,
@@ -452,7 +465,7 @@ object ConfigRepository {
             configs.map { config ->
                 async {
                     val tested = semaphore.withPermit {
-                        testConfigPing(config, realDelay = realDelay, resolveIp = true)
+                        testConfigPing(config, realDelay = realDelay, resolveIp = false)
                     }
                     map[tested.id] = tested
                     val c = completed.incrementAndGet()
@@ -577,10 +590,9 @@ object ConfigRepository {
         )
     }
 
-    fun getPreloadedConfigs(): List<ProxyConfig> {
-        val raw = PreloadedConfigDatabase.getComprehensiveConfigs()
-        return raw.mapIndexed { index, config ->
-            renameConfigToAppName(config, index)
-        }
-    }
+    /**
+     * Previously returned hardcoded fake configs. Now honestly returns an empty vault
+     * so users always pull real, live nodes from public sources or their own subscriptions.
+     */
+    fun getPreloadedConfigs(): List<ProxyConfig> = emptyList()
 }

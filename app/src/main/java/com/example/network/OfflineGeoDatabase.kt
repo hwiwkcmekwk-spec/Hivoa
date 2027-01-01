@@ -3,7 +3,7 @@ package com.example.network
 /**
  * Accurate helper for identifying CDN / Anycast edges and unambiguous single-country subnets.
  * Multi-country cloud ranges (Vultr, Linode, DigitalOcean, Contabo) and duplicates are intentionally
- * excluded so live batch GeoIP (ip-api.com / ipwho.is / country.is) always determines the real flag.
+ * excluded so live HTTPS GeoIP (ipwho.is / country.is) always determines the real flag.
  */
 object OfflineGeoDatabase {
 

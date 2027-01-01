@@ -64,7 +64,8 @@ data class ProxyConfig(
     val geminiStatus: GeminiStatus = GeminiStatus.IDLE,
     val geminiLatencyMs: Long = -1L,
     val statusDetail: String = "",
-    val ipVerified: Boolean = false
+    val ipVerified: Boolean = false,
+    val rawOutboundJson: String = ""
 ) {
     val displayTitle: String
         get() = name.ifBlank { "$protocol - $server:$port" }

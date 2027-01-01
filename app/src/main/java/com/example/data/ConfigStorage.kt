@@ -75,6 +75,9 @@ object ConfigStorage {
                         put("geminiLatencyMs", c.geminiLatencyMs)
                         put("statusDetail", c.statusDetail)
                         put("ipVerified", c.ipVerified)
+                        if (c.rawOutboundJson.isNotBlank()) {
+                            put("rawOutboundJson", c.rawOutboundJson)
+                        }
                     }
                     array.put(obj)
                 }
@@ -149,7 +152,8 @@ object ConfigStorage {
                         geminiStatus = gStatus,
                         geminiLatencyMs = o.optLong("geminiLatencyMs", -1L),
                         statusDetail = o.optString("statusDetail", ""),
-                        ipVerified = o.optBoolean("ipVerified", false)
+                        ipVerified = o.optBoolean("ipVerified", false),
+                        rawOutboundJson = o.optString("rawOutboundJson", "")
                     )
                 )
             }

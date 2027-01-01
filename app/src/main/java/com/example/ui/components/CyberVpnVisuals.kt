@@ -106,21 +106,31 @@ fun TunnelPipelineStrip(
     )
 
     val tunLabel = settings.stackMode.name
-    val cipherLabel = telemetry.activeProtocol
-        .takeIf { it.isNotBlank() && isLive }
-        ?.substringBefore(" ")
-        ?.uppercase()
-        ?: if (settings.enableTlsFragment) "TLS+FRAG" else "TLS"
-    val exitLabel = telemetry.exitCountryCode
-        .takeIf { it.isNotBlank() && isLive }
-        ?.uppercase()
-        ?: myIpInfo?.countryCode
+    val cipherLabel = if (isLive) {
+        telemetry.activeProtocol
+            .takeIf { it.isNotBlank() }
+            ?.substringBefore(" ")
+            ?.uppercase()
+            ?: "--"
+    } else {
+        "--"
+    }
+    val exitLabel = if (isLive) {
+        telemetry.exitCountryCode
+            .takeIf { it.isNotBlank() }
+            ?.uppercase()
+            ?: "نامشخص"
+    } else {
+        myIpInfo?.countryCode
             ?.takeIf { it.isNotBlank() }
             ?.uppercase()
-        ?: if (isLive) "RELAY" else "DIRECT"
-    val exitFlag = telemetry.activeFlag
-        .takeIf { it.isNotBlank() && it != "🌐" && it != "⚡" && isLive }
-        ?: myIpInfo?.flagEmoji?.takeIf { it.isNotBlank() && it != "🌐" }
+            ?: "DIRECT"
+    }
+    val exitFlag = if (isLive) {
+        telemetry.activeFlag.takeIf { it.isNotBlank() && it != "🌐" && it != "⚡" }
+    } else {
+        myIpInfo?.flagEmoji?.takeIf { it.isNotBlank() && it != "🌐" }
+    }
 
     Box(
         modifier = modifier
@@ -246,25 +256,24 @@ fun ActiveExitCountryBanner(
     onRefreshIp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val flagEmoji = telemetry.activeFlag.takeIf { it.isNotBlank() && it != "⚡" }
-        ?: myIpInfo?.flagEmoji?.ifBlank { "🌐" }
+    val flagEmoji = telemetry.activeFlag.takeIf { it.isNotBlank() && it != "⚡" && it != "🌐" }
         ?: "🌐"
     val countryName = telemetry.exitCountryName.ifBlank {
-        myIpInfo?.countryName?.ifBlank { "" } ?: ""
-    }.ifBlank { telemetry.activeName.ifBlank { "تونل امن فعال" } }
-    val countryCode = telemetry.exitCountryCode.ifBlank {
-        myIpInfo?.countryCode?.ifBlank { "" } ?: ""
-    }.uppercase()
-    val cityText = telemetry.exitCity.ifBlank { myIpInfo?.city.orEmpty() }
-    val ispText = telemetry.exitIsp.ifBlank { myIpInfo?.isp.orEmpty() }
-    val ipText = telemetry.exitIp.ifBlank { myIpInfo?.ip.orEmpty() }.ifBlank { telemetry.activeServer }
+        if (telemetry.exitFlagVerified) telemetry.exitCountryCode else "نامشخص"
+    }
+    val countryCode = telemetry.exitCountryCode.uppercase()
+    val cityText = telemetry.exitCity
+    val ispText = telemetry.exitIsp
+    val ipText = telemetry.exitIp.ifBlank { "" }
     val metaLine = buildString {
         if (cityText.isNotBlank()) append(cityText)
         if (ispText.isNotBlank()) {
             if (isNotEmpty()) append(" • ")
             append(ispText)
         }
-        if (isEmpty()) append("مسیر خروجی رمزگذاری‌شده sing-box")
+        if (isEmpty()) {
+            append(if (telemetry.exitFlagVerified) "مسیر خروجی تونل تأییدشده" else "در انتظار تأیید IP خروجی از داخل تونل...")
+        }
     }
 
     Box(

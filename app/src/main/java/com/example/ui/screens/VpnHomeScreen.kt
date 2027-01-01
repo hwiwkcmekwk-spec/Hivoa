@@ -506,7 +506,7 @@ fun VpnHomeScreen(
 
             // 6. HUD-Framed Active Location / Auto-Failover Node Card
             val serverInteraction = remember { MutableInteractionSource() }
-            val groupCount = aliveCount.coerceAtLeast(totalCount).coerceAtMost(12)
+            val groupCount = aliveCount.coerceAtMost(12)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

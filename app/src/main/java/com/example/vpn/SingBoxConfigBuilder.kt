@@ -9,15 +9,16 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 /**
- * High-performance sing-box 1.12+ configuration engine.
+ * sing-box configuration engine with dynamic core-version compatibility.
  *
  * Supports:
- * - Single-node connection AND Auto-Failover `urltest` groups (up to 12 fastest nodes)
- * - Mixed / System / gVisor TUN stacks + MTU up to 9000
- * - FakeIP DNS (with persistent cache.db) OR DoH (Cloudflare 1.1.1.1)
+ * - Single-node connection AND Auto-Failover `urltest` groups (up to 16 fastest nodes)
+ * - Mixed / System / gVisor TUN stacks (auto-omits deprecated `stack` on core >= 1.15)
+ * - FakeIP DNS (with persistent cache.db) OR DoH / DoT / DoQ
+ * - Permanent loopback mixed inbound (127.0.0.1:10811) for genuine in-tunnel self-checks
+ * - Authenticated optional LAN share inbound
  * - Smart Bypass routing (.ir domains & private LAN direct)
- * - TCP Fast Open, uTLS fingerprint, optional h2mux Multiplex, optional TLS Fragment
- * - Automatic safe-mode fallback when any optional engine feature is rejected by checkConfig()
+ * - Preservation of full parsed outbounds via [ProxyConfig.rawOutboundJson]
  */
 object SingBoxConfigBuilder {
 
@@ -25,6 +26,9 @@ object SingBoxConfigBuilder {
     const val OUTBOUND_AUTO_TAG = "auto-best"
     const val OUTBOUND_DIRECT_TAG = "direct"
     const val OUTBOUND_RELAY_TAG = "relay"
+    const val INBOUND_LOOPBACK_TAG = "loopback-in"
+    const val LOOPBACK_PROXY_HOST = "127.0.0.1"
+    const val LOOPBACK_PROXY_PORT = 10811
 
     private val ADBLOCK_DOMAIN_SUFFIXES = listOf(
         "doubleclick.net",
@@ -72,14 +76,16 @@ object SingBoxConfigBuilder {
         config: ProxyConfig,
         includeTun: Boolean = true,
         settings: VpnSettings = VpnSettings(),
-        chainRelayConfig: ProxyConfig? = null
+        chainRelayConfig: ProxyConfig? = null,
+        coreVersionOverride: CoreVersionInfo.SemVer? = null
     ): String {
         val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null && chainRelayConfig.id != config.id && chainRelayConfig.protocol != ProtocolType.WIREGUARD) {
             runCatching {
                 buildOutbound(
                     config = chainRelayConfig,
                     tag = OUTBOUND_RELAY_TAG,
-                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false)
+                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false),
+                    coreVersionOverride = coreVersionOverride
                 )
             }.getOrNull()
         } else {
@@ -93,10 +99,11 @@ object SingBoxConfigBuilder {
                 relayOutbound = null,
                 endpoints = listOf(endpoint),
                 includeTun = includeTun,
-                settings = settings
+                settings = settings,
+                coreVersionOverride = coreVersionOverride
             )
         } else {
-            val outbound = buildOutbound(config, "node_1", settings)
+            val outbound = buildOutbound(config, "node_1", settings, coreVersionOverride)
             if (relayOutbound != null) {
                 outbound.put("detour", OUTBOUND_RELAY_TAG)
             }
@@ -106,7 +113,8 @@ object SingBoxConfigBuilder {
                 relayOutbound = relayOutbound,
                 endpoints = emptyList(),
                 includeTun = includeTun,
-                settings = settings
+                settings = settings,
+                coreVersionOverride = coreVersionOverride
             )
         }
     }
@@ -119,14 +127,16 @@ object SingBoxConfigBuilder {
         candidates: List<ProxyConfig>,
         includeTun: Boolean = true,
         settings: VpnSettings = VpnSettings(),
-        chainRelayConfig: ProxyConfig? = null
+        chainRelayConfig: ProxyConfig? = null,
+        coreVersionOverride: CoreVersionInfo.SemVer? = null
     ): Pair<String, Int> {
         val relayOutbound = if (settings.multiHopEnabled && chainRelayConfig != null) {
             runCatching {
                 buildOutbound(
                     config = chainRelayConfig,
                     tag = OUTBOUND_RELAY_TAG,
-                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false)
+                    settings = settings.copy(multiHopEnabled = false, enableMultiplex = false),
+                    coreVersionOverride = coreVersionOverride
                 )
             }.getOrNull()
         } else {
@@ -139,12 +149,11 @@ object SingBoxConfigBuilder {
         for (cfg in candidates) {
             if (built.size >= 16) break
             if (relayOutbound != null && cfg.id == chainRelayConfig?.id) continue
-            // Skip XHTTP/SplitHTTP and WireGuard endpoints in mixed urltest auto-failover group
             if (cfg.protocol == ProtocolType.WIREGUARD) continue
             if (cfg.network.equals("xhttp", ignoreCase = true) || cfg.network.equals("splithttp", ignoreCase = true)) continue
             val tag = "node_${built.size + 1}"
             val out = try {
-                buildOutbound(cfg, tag, settings)
+                buildOutbound(cfg, tag, settings, coreVersionOverride)
             } catch (_: Throwable) {
                 null
             }
@@ -168,7 +177,8 @@ object SingBoxConfigBuilder {
                 relayOutbound = relayOutbound,
                 endpoints = emptyList(),
                 includeTun = includeTun,
-                settings = settings
+                settings = settings,
+                coreVersionOverride = coreVersionOverride
             )
             return json to 1
         }
@@ -179,7 +189,8 @@ object SingBoxConfigBuilder {
             relayOutbound = relayOutbound,
             endpoints = emptyList(),
             includeTun = includeTun,
-            settings = settings
+            settings = settings,
+            coreVersionOverride = coreVersionOverride
         )
         return json to built.size
     }
@@ -210,9 +221,11 @@ object SingBoxConfigBuilder {
         relayOutbound: JSONObject?,
         endpoints: List<JSONObject> = emptyList(),
         includeTun: Boolean,
-        settings: VpnSettings
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer? = null
     ): String {
         val root = JSONObject()
+        val isCore115OrNewer = CoreVersionInfo.isAtLeast(1, 15, coreVersionOverride)
 
         root.put(
             "log",
@@ -221,8 +234,8 @@ object SingBoxConfigBuilder {
                 .put("timestamp", true)
         )
 
-        // DNS Configuration: strict sing-box 1.12+ zero-deadlock routing
-        // IMPORTANT: Do NOT set "detour": "direct" on type "local" (causes loopback/deadlock in sing-box 1.12!)
+        // DNS Configuration: no independent_cache (deprecated/removed in newer sing-box cores)
+        // IMPORTANT: Do NOT set "detour": "direct" on type "local" (causes loopback/deadlock!)
         val dnsServers = JSONArray()
             .put(buildCustomRemoteDnsServer(settings.customDnsUrl))
             .put(
@@ -233,7 +246,7 @@ object SingBoxConfigBuilder {
 
         val dnsRules = JSONArray()
 
-        // DNS-level ad & tracker sinkhole via sing-box 1.12 predefined NOERROR action
+        // DNS-level ad & tracker sinkhole via predefined NOERROR action
         if (settings.enableAdBlock) {
             val adArray = JSONArray()
             ADBLOCK_DOMAIN_SUFFIXES.forEach { adArray.put(it) }
@@ -288,10 +301,18 @@ object SingBoxConfigBuilder {
                 .put("rules", dnsRules)
                 .put("final", finalDnsTag)
                 .put("strategy", if (settings.enableIpv6) "prefer_ipv4" else "ipv4_only")
-                .put("independent_cache", true)
         )
 
         val inbounds = JSONArray()
+
+        // Always include local loopback mixed inbound so in-app exit-IP/GeoIP/Gemini checks traverse the tunnel
+        val loopbackInbound = JSONObject()
+            .put("type", "mixed")
+            .put("tag", INBOUND_LOOPBACK_TAG)
+            .put("listen", LOOPBACK_PROXY_HOST)
+            .put("listen_port", LOOPBACK_PROXY_PORT)
+        inbounds.put(loopbackInbound)
+
         if (includeTun) {
             val addresses = JSONArray().put("172.19.0.1/30")
             if (settings.enableIpv6) {
@@ -304,16 +325,27 @@ object SingBoxConfigBuilder {
                 .put("mtu", settings.effectiveMtu)
                 .put("auto_route", true)
                 .put("strict_route", false)
-                .put("stack", settings.stackMode.id)
                 .put("endpoint_independent_nat", true)
+            // `stack` is deprecated in sing-box 1.15 and removed in 1.17
+            if (!isCore115OrNewer) {
+                tunInbound.put("stack", settings.stackMode.id)
+            }
             inbounds.put(tunInbound)
 
             if (settings.enableLanShare) {
+                val lanUser = settings.lanProxyUser.trim().ifBlank { "hiva" }
+                val lanPass = settings.lanProxyPass.ifBlank { VpnSettings.generateRandomPassword() }
+                val users = JSONArray().put(
+                    JSONObject()
+                        .put("username", lanUser)
+                        .put("password", lanPass)
+                )
                 val lanInbound = JSONObject()
                     .put("type", "mixed")
                     .put("tag", "lan-in")
                     .put("listen", "0.0.0.0")
                     .put("listen_port", settings.effectiveLanPort)
+                    .put("users", users)
                 inbounds.put(lanInbound)
             }
         }
@@ -452,19 +484,34 @@ object SingBoxConfigBuilder {
     internal fun buildOutbound(
         config: ProxyConfig,
         tag: String = OUTBOUND_PROXY_TAG,
-        settings: VpnSettings = VpnSettings()
+        settings: VpnSettings = VpnSettings(),
+        coreVersionOverride: CoreVersionInfo.SemVer? = null
     ): JSONObject {
+        if (config.rawOutboundJson.isNotBlank()) {
+            val rawObj = runCatching { JSONObject(config.rawOutboundJson) }.getOrNull()
+            if (rawObj != null && rawObj.optString("type").isNotBlank()) {
+                rawObj.put("tag", tag)
+                if (settings.enableTlsFragment) {
+                    rawObj.optJSONObject("tls")?.let { tls ->
+                        if (tls.optBoolean("enabled", false) && !tls.has("reality")) {
+                            applyTlsFragment(tls, coreVersionOverride)
+                        }
+                    }
+                }
+                return rawObj
+            }
+        }
         if (config.server.isBlank() || config.port !in 1..65535) {
             throw IllegalArgumentException("آدرس سرور یا پورت نامعتبر است.")
         }
         return when (config.protocol) {
-            ProtocolType.VLESS -> buildVlessOutbound(config, tag, settings)
-            ProtocolType.VMESS -> buildVmessOutbound(config, tag, settings)
-            ProtocolType.TROJAN -> buildTrojanOutbound(config, tag, settings)
+            ProtocolType.VLESS -> buildVlessOutbound(config, tag, settings, coreVersionOverride)
+            ProtocolType.VMESS -> buildVmessOutbound(config, tag, settings, coreVersionOverride)
+            ProtocolType.TROJAN -> buildTrojanOutbound(config, tag, settings, coreVersionOverride)
             ProtocolType.SHADOWSOCKS -> buildShadowsocksOutbound(config, tag, settings)
             ProtocolType.HYSTERIA2 -> buildHysteria2Outbound(config, tag)
             ProtocolType.TUIC -> buildTuicOutbound(config, tag)
-            ProtocolType.ANYTLS -> buildAnyTlsOutbound(config, tag, settings)
+            ProtocolType.ANYTLS -> buildAnyTlsOutbound(config, tag, settings, coreVersionOverride)
             ProtocolType.WIREGUARD -> buildWireGuardOutbound(config, tag)
             ProtocolType.SOCKS -> buildSocksOutbound(config, tag)
             ProtocolType.SSH -> buildSshOutbound(config, tag)
@@ -472,7 +519,23 @@ object SingBoxConfigBuilder {
         }
     }
 
-    private fun buildVlessOutbound(config: ProxyConfig, tag: String, settings: VpnSettings): JSONObject {
+    private fun applyTlsFragment(tls: JSONObject, coreVersionOverride: CoreVersionInfo.SemVer?) {
+        if (CoreVersionInfo.isAtLeast(1, 15, coreVersionOverride)) {
+            tls.remove("fragment")
+            tls.remove("fragment_fallback_delay")
+            tls.put("record_fragment", true)
+        } else {
+            tls.put("fragment", true)
+            tls.put("fragment_fallback_delay", "500ms")
+        }
+    }
+
+    private fun buildVlessOutbound(
+        config: ProxyConfig,
+        tag: String,
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer?
+    ): JSONObject {
         val params = extractQueryParams(config.rawUri)
         val uuid = extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }.trim()
         if (uuid.isBlank()) {
@@ -501,7 +564,8 @@ object SingBoxConfigBuilder {
                     params = params,
                     forceEnabled = true,
                     isReality = (security == "reality"),
-                    settings = settings
+                    settings = settings,
+                    coreVersionOverride = coreVersionOverride
                 )
             )
         }
@@ -530,7 +594,12 @@ object SingBoxConfigBuilder {
         return out
     }
 
-    private fun buildVmessOutbound(config: ProxyConfig, tag: String, settings: VpnSettings): JSONObject {
+    private fun buildVmessOutbound(
+        config: ProxyConfig,
+        tag: String,
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer?
+    ): JSONObject {
         val b64 = config.rawUri.substringAfter("://", "").substringBefore("#").trim()
         val decoded = decodeBase64Flexible(b64)
             ?: throw IllegalArgumentException("ساختار لینک VMess نامعتبر است.")
@@ -583,8 +652,7 @@ object SingBoxConfigBuilder {
                 tls.put("insecure", true)
             }
             if (settings.enableTlsFragment) {
-                tls.put("fragment", true)
-                tls.put("fragment_fallback_delay", "500ms")
+                applyTlsFragment(tls, coreVersionOverride)
             }
             out.put("tls", tls)
         }
@@ -610,7 +678,12 @@ object SingBoxConfigBuilder {
         return out
     }
 
-    private fun buildTrojanOutbound(config: ProxyConfig, tag: String, settings: VpnSettings): JSONObject {
+    private fun buildTrojanOutbound(
+        config: ProxyConfig,
+        tag: String,
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer?
+    ): JSONObject {
         val params = extractQueryParams(config.rawUri)
         val password = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
         if (password.isBlank()) {
@@ -633,7 +706,8 @@ object SingBoxConfigBuilder {
                     params = params,
                     forceEnabled = true,
                     isReality = (security == "reality"),
-                    settings = settings
+                    settings = settings,
+                    coreVersionOverride = coreVersionOverride
                 )
             )
         }
@@ -802,7 +876,12 @@ object SingBoxConfigBuilder {
         return out
     }
 
-    private fun buildAnyTlsOutbound(config: ProxyConfig, tag: String, settings: VpnSettings): JSONObject {
+    private fun buildAnyTlsOutbound(
+        config: ProxyConfig,
+        tag: String,
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer?
+    ): JSONObject {
         val params = extractQueryParams(config.rawUri)
         val password = decodeUrlSafe(extractUserInfo(config.rawUri).ifBlank { config.uuidOrPassword }).trim()
         if (password.isBlank()) {
@@ -823,7 +902,8 @@ object SingBoxConfigBuilder {
                 params = params,
                 forceEnabled = true,
                 isReality = false,
-                settings = settings
+                settings = settings,
+                coreVersionOverride = coreVersionOverride
             )
         )
         return out
@@ -961,7 +1041,8 @@ object SingBoxConfigBuilder {
         params: Map<String, String>,
         forceEnabled: Boolean,
         isReality: Boolean,
-        settings: VpnSettings
+        settings: VpnSettings,
+        coreVersionOverride: CoreVersionInfo.SemVer? = null
     ): JSONObject {
         val sni = params["sni"]
             ?: params["peer"]
@@ -1019,8 +1100,7 @@ object SingBoxConfigBuilder {
         }
 
         if (!isReality && settings.enableTlsFragment) {
-            tls.put("fragment", true)
-            tls.put("fragment_fallback_delay", "500ms")
+            applyTlsFragment(tls, coreVersionOverride)
         }
 
         if (!isReality && settings.enableEch) {

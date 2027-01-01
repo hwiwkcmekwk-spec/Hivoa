@@ -104,6 +104,7 @@ import com.example.ui.theme.HivaThemeStore
 import com.example.ui.theme.RubikaAppleGreen
 import com.example.ui.theme.RubikaAppleRuby
 import com.example.ui.theme.TelegramAppleBlue
+import com.example.vpn.CoreVersionInfo
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnSettings
 import com.example.vpn.VpnStateHolder
@@ -141,8 +142,9 @@ fun CommunityProfileScreen(
 
     val isTunnelLive = telemetry.state == VpnConnectionState.CONNECTED
 
-    val fingerprint = remember(context.packageName, BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME) {
-        computeShortSha256("${context.packageName}:${BuildConfig.VERSION_NAME}:${BuildConfig.VERSION_CODE}:sing-box-1.12")
+    val coreVersionLabel = remember { CoreVersionInfo.displayVersion() }
+    val fingerprint = remember(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, coreVersionLabel) {
+        "v${BuildConfig.VERSION_NAME} (#${BuildConfig.VERSION_CODE}) • $coreVersionLabel"
     }
 
     LaunchedEffect(Unit) {
@@ -216,17 +218,25 @@ fun CommunityProfileScreen(
         totalSessionBytes,
         telemetry.connectionsCount
     ) {
-        val ipLabel = myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "pending..."
-        val countryLabel = myIpInfo?.countryCode?.takeIf { it.isNotBlank() } ?: "UNKN"
+        val ipLabel = if (isTunnelLive) {
+            telemetry.exitIp.ifBlank { "نامشخص" }
+        } else {
+            myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "نامشخص"
+        }
+        val countryLabel = if (isTunnelLive) {
+            telemetry.exitCountryCode.ifBlank { "نامشخص" }
+        } else {
+            myIpInfo?.countryCode?.takeIf { it.isNotBlank() } ?: "نامشخص"
+        }
         val rxTx = VpnStateHolder.formatBytes(totalSessionBytes)
-        val stateLabel = if (isTunnelLive) "PROTECTED [ACTIVE]" else "STANDBY [READY]"
+        val stateLabel = if (isTunnelLive) "CONNECTED" else "DISCONNECTED"
         listOf(
-            "$ init core=sing-box-1.12 android_api=${Build.VERSION.SDK_INT}",
-            "> state: $stateLabel | conns=${telemetry.connectionsCount}",
-            "> stack: ${settings.stackMode.id.uppercase()} | dns=${settings.dnsMode.id.uppercase()} | mtu=${settings.effectiveMtu}",
-            "> pool: $aliveCount/$totalCount verified nodes | route=${settings.routingMode.id.uppercase()}",
-            "> net: $ipLabel [$countryLabel] | session=$rxTx",
-            "> crypto: TLS1.3 uTLS(${settings.utlsFingerprint}) • V2-SIG OK"
+            "core: $coreVersionLabel • API ${Build.VERSION.SDK_INT}",
+            "state: $stateLabel | conns=${telemetry.connectionsCount}",
+            "stack: ${settings.stackMode.id} | dns=${settings.dnsMode.id} | mtu=${settings.effectiveMtu}",
+            "nodes: $aliveCount/$totalCount alive | route=${settings.routingMode.id}",
+            "ip: $ipLabel [$countryLabel] | session=$rxTx",
+            "tls: uTLS=${settings.utlsFingerprint}"
         )
     }
 
@@ -284,12 +294,10 @@ fun CommunityProfileScreen(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (isTunnelLive) "SHIELD: MAX" else "OPS VAULT",
+                            text = if (isTunnelLive) "تونل متصل" else "قطع اتصال",
                             color = if (isTunnelLive) AppleGreen else paletteColors.accent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            letterSpacing = 0.7.sp
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -365,7 +373,7 @@ fun CommunityProfileScreen(
                     // 4. Encrypted Comms Deck (Official Channels)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeaderTag(
-                            label = "ENCRYPTED COMMS • راه‌های ارتباطی رسمی",
+                            label = "راه‌های ارتباطی رسمی",
                             accent = paletteColors.secondaryAccent
                         )
 
@@ -462,8 +470,7 @@ fun CommunityProfileScreen(
                                             bottomColor = Color(0xFF30D158),
                                             tiltDeg = -planeTilt * 0.8f,
                                             bobPx = floatBob * 0.7f,
-                                            showOnlineDot = true,
-                                            dotScale = breath
+                                            showOnlineDot = false
                                         )
                                     },
                                     onCopy = {
@@ -586,13 +593,13 @@ fun CommunityProfileScreen(
                         }
                     }
 
-                    // 6. Cryptographic Footer Signature
+                    // 6. Honest App Build Footer
                     Text(
-                        text = "HIVA CONFIG // BUILD ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) // ZERO-TRUST",
+                        text = "Hiva Config • v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $coreVersionLabel",
                         color = AppleTextTertiary,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.6.sp,
+                        letterSpacing = 0.4.sp,
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .padding(top = 6.dp)

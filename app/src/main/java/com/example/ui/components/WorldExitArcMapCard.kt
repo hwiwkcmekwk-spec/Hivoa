@@ -155,16 +155,17 @@ fun WorldExitArcMapCard(
     myIpInfo: IpLocationInfo?,
     modifier: Modifier = Modifier
 ) {
-    val exitCode = telemetry.exitCountryCode.ifBlank { myIpInfo?.countryCode.orEmpty() }.uppercase()
-    val exitFlag = telemetry.activeFlag.takeIf { it.isNotBlank() && it != "⚡" && it != "🌐" }
-        ?: myIpInfo?.flagEmoji?.ifBlank { "🌐" }
-        ?: "🌐"
-    val exitCountry = telemetry.exitCountryName.ifBlank { myIpInfo?.countryName.orEmpty() }
-        .ifBlank { if (exitCode.isNotBlank()) exitCode else "Relay" }
+    val originCode = myIpInfo?.countryCode?.uppercase().orEmpty()
+    val exitCode = telemetry.exitCountryCode.uppercase()
+    val exitFlag = telemetry.activeFlag.takeIf { it.isNotBlank() && it != "⚡" && it != "🌐" } ?: "🌐"
+    val exitCountry = telemetry.exitCountryName
+        .ifBlank { if (exitCode.isNotBlank()) exitCode else "نامشخص" }
 
-    val origin = remember { GeoPoint(35.69, 51.39) } // Tehran reference node
-    val destination = remember(exitCode) { EXIT_COUNTRY_COORDS[exitCode] ?: GeoPoint(51.16, 10.45) }
-    val distanceKm = remember(destination) { haversineKm(origin, destination) }
+    val origin = remember(originCode) { EXIT_COUNTRY_COORDS[originCode] }
+    val destination = remember(exitCode) { EXIT_COUNTRY_COORDS[exitCode] }
+    val distanceKm = remember(origin, destination) {
+        if (origin != null && destination != null) haversineKm(origin, destination) else null
+    }
 
     val accent = when (telemetry.healthStatus) {
         TunnelHealthStatus.VERIFIED -> AppleGreen
@@ -227,7 +228,11 @@ fun WorldExitArcMapCard(
                 ) {
                     BreathingStatusDot(color = accent, size = 6.dp)
                     Text(
-                        text = "GEO-LINK // ${if (exitCode.isNotBlank()) "IR → $exitCode" else "GLOBAL"}",
+                        text = when {
+                            originCode.isNotBlank() && exitCode.isNotBlank() -> "GEO-LINK // $originCode → $exitCode"
+                            exitCode.isNotBlank() -> "EXIT // $exitCode"
+                            else -> "EXIT // نامشخص"
+                        },
                         color = accent,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
@@ -236,7 +241,7 @@ fun WorldExitArcMapCard(
                     )
                 }
                 Text(
-                    text = "${distanceKm} km • $exitFlag $exitCountry",
+                    text = if (distanceKm != null) "$distanceKm km • $exitFlag $exitCountry" else "$exitFlag $exitCountry",
                     color = AppleTextSecondary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -291,89 +296,90 @@ fun WorldExitArcMapCard(
                         )
                     }
 
-                    // Geodesic Bezier Arc from Origin to Exit Country
-                    val p0 = origin.toCanvasOffset(w, h)
-                    val p2 = destination.toCanvasOffset(w, h)
-                    val midX = (p0.x + p2.x) / 2f
-                    val arcLift = (sqrt((p2.x - p0.x) * (p2.x - p0.x) + (p2.y - p0.y) * (p2.y - p0.y)) * 0.36f)
-                        .coerceIn(18.dp.toPx(), 64.dp.toPx())
-                    val p1 = Offset(midX, ((p0.y + p2.y) / 2f - arcLift).coerceAtLeast(8.dp.toPx()))
+                    // Geodesic Bezier Arc only when both real origin and exit coordinates are known
+                    val p0 = origin?.toCanvasOffset(w, h)
+                    val p2 = destination?.toCanvasOffset(w, h)
+                    if (p0 != null && p2 != null) {
+                        val midX = (p0.x + p2.x) / 2f
+                        val arcLift = (sqrt((p2.x - p0.x) * (p2.x - p0.x) + (p2.y - p0.y) * (p2.y - p0.y)) * 0.36f)
+                            .coerceIn(18.dp.toPx(), 64.dp.toPx())
+                        val p1 = Offset(midX, ((p0.y + p2.y) / 2f - arcLift).coerceAtLeast(8.dp.toPx()))
 
-                    val arcPath = Path().apply {
-                        moveTo(p0.x, p0.y)
-                        quadraticTo(p1.x, p1.y, p2.x, p2.y)
+                        val arcPath = Path().apply {
+                            moveTo(p0.x, p0.y)
+                            quadraticTo(p1.x, p1.y, p2.x, p2.y)
+                        }
+
+                        drawPath(
+                            path = arcPath,
+                            color = accent.copy(alpha = 0.28f),
+                            style = Stroke(
+                                width = 1.4.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            )
+                        )
+
+                        drawPath(
+                            path = arcPath,
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(AppleTeal.copy(alpha = 0.65f), accent),
+                                startX = minOf(p0.x, p2.x),
+                                endX = maxOf(p0.x, p2.x).coerceAtLeast(minOf(p0.x, p2.x) + 1f)
+                            ),
+                            style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round)
+                        )
+
+                        for (k in 0..1) {
+                            val t = (pulseT + k * 0.5f) % 1f
+                            val omt = 1f - t
+                            val bx = omt * omt * p0.x + 2f * omt * t * p1.x + t * t * p2.x
+                            val by = omt * omt * p0.y + 2f * omt * t * p1.y + t * t * p2.y
+                            drawCircle(
+                                color = accent.copy(alpha = 0.45f),
+                                radius = 6.5.dp.toPx(),
+                                center = Offset(bx, by)
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = 2.3.dp.toPx(),
+                                center = Offset(bx, by)
+                            )
+                        }
                     }
 
-                    // Faint dashed base fiber trajectory
-                    drawPath(
-                        path = arcPath,
-                        color = accent.copy(alpha = 0.28f),
-                        style = Stroke(
-                            width = 1.4.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-                        )
-                    )
-
-                    // Solid glowing inner trace
-                    drawPath(
-                        path = arcPath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(AppleTeal.copy(alpha = 0.65f), accent),
-                            startX = minOf(p0.x, p2.x),
-                            endX = maxOf(p0.x, p2.x).coerceAtLeast(minOf(p0.x, p2.x) + 1f)
-                        ),
-                        style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round)
-                    )
-
-                    // Traveling photon packets along quadratic Bezier arc
-                    for (k in 0..1) {
-                        val t = (pulseT + k * 0.5f) % 1f
-                        val omt = 1f - t
-                        val bx = omt * omt * p0.x + 2f * omt * t * p1.x + t * t * p2.x
-                        val by = omt * omt * p0.y + 2f * omt * t * p1.y + t * t * p2.y
+                    if (p0 != null) {
                         drawCircle(
-                            color = accent.copy(alpha = 0.45f),
-                            radius = 6.5.dp.toPx(),
-                            center = Offset(bx, by)
+                            color = AppleTeal.copy(alpha = 0.35f),
+                            radius = 6.dp.toPx(),
+                            center = p0
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = 2.3.dp.toPx(),
-                            center = Offset(bx, by)
+                            radius = 2.6.dp.toPx(),
+                            center = p0
                         )
                     }
 
-                    // Origin anchor node
-                    drawCircle(
-                        color = AppleTeal.copy(alpha = 0.35f),
-                        radius = 6.dp.toPx(),
-                        center = p0
-                    )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 2.6.dp.toPx(),
-                        center = p0
-                    )
-
-                    // Destination concentric radar lock rings
-                    val rPulse = 6.dp.toPx() + radarPhase * 18.dp.toPx()
-                    drawCircle(
-                        color = accent.copy(alpha = (1f - radarPhase) * 0.65f),
-                        radius = rPulse,
-                        center = p2,
-                        style = Stroke(width = 1.3.dp.toPx())
-                    )
-                    drawCircle(
-                        color = accent.copy(alpha = 0.32f),
-                        radius = 10.dp.toPx(),
-                        center = p2
-                    )
-                    drawCircle(
-                        color = accent,
-                        radius = 3.5.dp.toPx(),
-                        center = p2
-                    )
+                    if (p2 != null) {
+                        val rPulse = 6.dp.toPx() + radarPhase * 18.dp.toPx()
+                        drawCircle(
+                            color = accent.copy(alpha = (1f - radarPhase) * 0.65f),
+                            radius = rPulse,
+                            center = p2,
+                            style = Stroke(width = 1.3.dp.toPx())
+                        )
+                        drawCircle(
+                            color = accent.copy(alpha = 0.32f),
+                            radius = 10.dp.toPx(),
+                            center = p2
+                        )
+                        drawCircle(
+                            color = accent,
+                            radius = 3.5.dp.toPx(),
+                            center = p2
+                        )
+                    }
                 }
 
                 // Bottom-left crisp legend pill
@@ -388,21 +394,24 @@ fun WorldExitArcMapCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(text = "IR", color = AppleTeal, fontSize = 8.5.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
-                    Text(text = "⟶", color = AppleTextTertiary, fontSize = 9.sp)
-                    Text(text = "$exitFlag ${exitCode.ifBlank { "VPN" }}", color = AppleTextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    if (originCode.isNotBlank()) {
+                        Text(text = originCode, color = AppleTeal, fontSize = 8.5.sp, fontWeight = FontWeight.Black, fontFamily = FontFamily.Monospace)
+                        Text(text = "⟶", color = AppleTextTertiary, fontSize = 9.sp)
+                    }
+                    Text(text = "$exitFlag ${exitCode.ifBlank { "نامشخص" }}", color = AppleTextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 }
 
-                // Subtle destination coordinates readout
-                Text(
-                    text = String.format(java.util.Locale.US, "%.2f°, %.2f°", destination.lat, destination.lon),
-                    color = accent.copy(alpha = 0.72f),
-                    fontSize = 8.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                )
+                if (destination != null) {
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.2f°, %.2f°", destination.lat, destination.lon),
+                        color = accent.copy(alpha = 0.72f),
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    )
+                }
             }
         }
     }

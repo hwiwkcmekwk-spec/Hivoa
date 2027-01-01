@@ -633,10 +633,11 @@ object ConfigParser {
     }
 
     /**
-     * Extracts proxies from Sing-box / Xray JSON outbounds OR Clash YAML `proxies:` blocks.
+     * Extracts proxies from sing-box JSON outbounds, Xray JSON outbounds, OR Clash YAML `proxies:` blocks,
+     * preserving TLS/transport/SNI/path/Reality metadata inside [ProxyConfig.rawOutboundJson].
      */
     private fun extractFromYamlOrJson(text: String, output: MutableList<ProxyConfig>) {
-        // 1. JSON outbounds
+        // 1. sing-box & Xray JSON outbounds
         try {
             val trimmed = text.trim()
             if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
@@ -645,48 +646,14 @@ object ConfigParser {
                 if (outbounds != null) {
                     for (i in 0 until outbounds.length()) {
                         val outbound = outbounds.optJSONObject(i) ?: continue
-                        val proto = outbound.optString("type").ifBlank { outbound.optString("protocol") }
-                        val server = outbound.optString("server")
-                        val port = outbound.optInt("server_port", outbound.optInt("port", 443))
-                        val tag = outbound.optString("tag")
-                        if (server.isNotBlank() && port in 1..65535) {
-                            val protocolType = when (proto.lowercase()) {
-                                "vless" -> ProtocolType.VLESS
-                                "vmess" -> ProtocolType.VMESS
-                                "trojan" -> ProtocolType.TROJAN
-                                "shadowsocks", "ss" -> ProtocolType.SHADOWSOCKS
-                                "hysteria2", "hy2" -> ProtocolType.HYSTERIA2
-                                "tuic" -> ProtocolType.TUIC
-                                "anytls" -> ProtocolType.ANYTLS
-                                "wireguard", "wg" -> ProtocolType.WIREGUARD
-                                "socks", "socks5" -> ProtocolType.SOCKS
-                                "ssh" -> ProtocolType.SSH
-                                else -> continue
-                            }
-                            val (code, name, flag) = inferGeo(tag, server, "", "")
-                            val uuid = outbound.optString("uuid").ifBlank { outbound.optString("password") }
-                            val uri = if (uuid.isNotBlank()) "${proto.lowercase()}://$uuid@$server:$port#$tag" else "${proto.lowercase()}://$server:$port#$tag"
-                            output.add(
-                                ProxyConfig(
-                                    id = UUID.randomUUID().toString(),
-                                    name = tag.ifBlank { "$proto-$server" },
-                                    protocol = protocolType,
-                                    server = server,
-                                    port = port,
-                                    rawUri = uri,
-                                    uuidOrPassword = uuid,
-                                    countryCode = code,
-                                    countryName = name,
-                                    flagEmoji = flag
-                                )
-                            )
-                        }
+                        val parsed = parseJsonOutboundToProxy(outbound) ?: continue
+                        output.add(parsed)
                     }
                 }
             }
         } catch (_: Exception) {}
 
-        // 2. Clash YAML basic parser (matches inline flow objects `{name: ..., type: ..., server: ..., port: ...}`)
+        // 2. Clash YAML parser (inline flow objects `{name: ..., type: ..., server: ..., port: ...}`)
         if (output.isEmpty() && text.contains("proxies:")) {
             try {
                 val flowRegex = Regex("""\{[^}]*server\s*:\s*[^,}]+[^}]*}""")
@@ -695,11 +662,27 @@ object ConfigParser {
                     val type = extractYamlField(block, "type")?.lowercase() ?: continue
                     val server = extractYamlField(block, "server") ?: continue
                     val port = extractYamlField(block, "port")?.toIntOrNull() ?: continue
+                    if (server.isBlank() || port !in 1..65535) continue
                     val name = extractYamlField(block, "name") ?: "$type-$server"
                     val pass = extractYamlField(block, "uuid") ?: extractYamlField(block, "password") ?: ""
-                    val net = extractYamlField(block, "network") ?: "tcp"
-                    val tls = if (extractYamlField(block, "tls").equals("true", true)) "tls" else "none"
+                    val cipher = extractYamlField(block, "cipher") ?: extractYamlField(block, "encryption") ?: "auto"
+                    val net = (extractYamlField(block, "network") ?: "tcp").lowercase()
+                    val tlsEnabled = extractYamlField(block, "tls").equals("true", true) ||
+                        type == "hysteria2" || type == "hy2" || type == "tuic" || type == "anytls"
                     val sni = extractYamlField(block, "servername") ?: extractYamlField(block, "sni") ?: ""
+                    val fp = extractYamlField(block, "client-fingerprint") ?: extractYamlField(block, "fp") ?: ""
+                    val flow = extractYamlField(block, "flow") ?: ""
+                    val skipCert = extractYamlField(block, "skip-cert-verify").equals("true", true)
+                    val path = extractYamlField(block, "path") ?: ""
+                    val hostHeader = extractYamlField(block, "Host") ?: extractYamlField(block, "host") ?: ""
+                    val serviceName = extractYamlField(block, "grpc-service-name") ?: ""
+                    val pbk = extractYamlField(block, "public-key") ?: ""
+                    val sid = extractYamlField(block, "short-id") ?: ""
+                    val security = when {
+                        pbk.isNotBlank() -> "reality"
+                        tlsEnabled -> "tls"
+                        else -> "none"
+                    }
 
                     val protocolType = when (type) {
                         "vless" -> ProtocolType.VLESS
@@ -711,8 +694,76 @@ object ConfigParser {
                         "anytls" -> ProtocolType.ANYTLS
                         else -> continue
                     }
+
+                    val sb = JSONObject()
+                        .put("type", protocolType.singBoxType())
+                        .put("tag", "proxy")
+                        .put("server", server)
+                        .put("server_port", port)
+
+                    when (protocolType) {
+                        ProtocolType.VLESS -> {
+                            if (pass.isBlank()) continue
+                            sb.put("uuid", pass)
+                            if (flow.isNotBlank()) sb.put("flow", flow)
+                        }
+                        ProtocolType.VMESS -> {
+                            if (pass.isBlank()) continue
+                            sb.put("uuid", pass)
+                            sb.put("security", cipher)
+                            sb.put("alter_id", extractYamlField(block, "alterId")?.toIntOrNull() ?: 0)
+                        }
+                        ProtocolType.TROJAN, ProtocolType.HYSTERIA2, ProtocolType.ANYTLS -> {
+                            if (pass.isBlank()) continue
+                            sb.put("password", pass)
+                        }
+                        ProtocolType.SHADOWSOCKS -> {
+                            if (pass.isBlank() || cipher == "auto") continue
+                            sb.put("method", cipher)
+                            sb.put("password", pass)
+                        }
+                        ProtocolType.TUIC -> {
+                            if (pass.isBlank()) continue
+                            val uuid = extractYamlField(block, "uuid") ?: pass
+                            val pwd = extractYamlField(block, "password") ?: ""
+                            sb.put("uuid", uuid)
+                            sb.put("password", pwd)
+                            sb.put("congestion_control", extractYamlField(block, "congestion-controller") ?: "bbr")
+                            sb.put("udp_relay_mode", extractYamlField(block, "udp-relay-mode") ?: "native")
+                        }
+                        else -> continue
+                    }
+
+                    if (security == "tls" || security == "reality") {
+                        val tlsObj = JSONObject().put("enabled", true)
+                        if (sni.isNotBlank()) tlsObj.put("server_name", sni)
+                        if (skipCert && security != "reality") tlsObj.put("insecure", true)
+                        if (fp.isNotBlank()) {
+                            tlsObj.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                        }
+                        if (security == "reality") {
+                            val realityObj = JSONObject()
+                                .put("enabled", true)
+                                .put("public_key", pbk)
+                            if (sid.isNotBlank()) realityObj.put("short_id", sid)
+                            tlsObj.put("reality", realityObj)
+                        }
+                        sb.put("tls", tlsObj)
+                    }
+
+                    val transportObj = buildSingBoxTransportFromFields(net, path, hostHeader, serviceName)
+                    if (transportObj != null) {
+                        sb.put("transport", transportObj)
+                    }
+
                     val (code, countryName, flag) = inferGeo(name, server, sni, "")
-                    val uri = "$type://$pass@$server:$port?security=$tls&type=$net${if (sni.isNotBlank()) "&sni=$sni" else ""}#$name"
+                    val uri = "$type://$pass@$server:$port?security=$security&type=$net" +
+                        (if (sni.isNotBlank()) "&sni=$sni" else "") +
+                        (if (path.isNotBlank()) "&path=${java.net.URLEncoder.encode(path, "UTF-8")}" else "") +
+                        (if (pbk.isNotBlank()) "&pbk=$pbk" else "") +
+                        (if (sid.isNotBlank()) "&sid=$sid" else "") +
+                        "#$name"
+
                     output.add(
                         ProxyConfig(
                             id = UUID.randomUUID().toString(),
@@ -722,17 +773,229 @@ object ConfigParser {
                             port = port,
                             rawUri = uri,
                             uuidOrPassword = pass,
-                            security = tls,
+                            security = security,
                             network = net,
+                            path = path,
                             sni = sni,
+                            hostHeader = hostHeader,
                             countryCode = code,
                             countryName = countryName,
-                            flagEmoji = flag
+                            flagEmoji = flag,
+                            rawOutboundJson = sb.toString()
                         )
                     )
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    private fun parseJsonOutboundToProxy(outbound: JSONObject): ProxyConfig? {
+        val rawType = outbound.optString("type").ifBlank { outbound.optString("protocol") }.lowercase()
+        val protocolType = when (rawType) {
+            "vless" -> ProtocolType.VLESS
+            "vmess" -> ProtocolType.VMESS
+            "trojan" -> ProtocolType.TROJAN
+            "shadowsocks", "ss" -> ProtocolType.SHADOWSOCKS
+            "hysteria2", "hy2" -> ProtocolType.HYSTERIA2
+            "tuic" -> ProtocolType.TUIC
+            "anytls" -> ProtocolType.ANYTLS
+            "wireguard", "wg" -> ProtocolType.WIREGUARD
+            "socks", "socks5" -> ProtocolType.SOCKS
+            "ssh" -> ProtocolType.SSH
+            else -> return null
+        }
+
+        // Case A: Native sing-box outbound JSON (has `server` + `server_port`)
+        if (outbound.has("server") && (outbound.has("server_port") || outbound.has("port"))) {
+            val server = outbound.optString("server").trim()
+            val port = outbound.optInt("server_port", outbound.optInt("port", 443))
+            if (server.isBlank() || port !in 1..65535) return null
+            val tag = outbound.optString("tag").ifBlank { "$rawType-$server" }
+            val uuid = outbound.optString("uuid").ifBlank { outbound.optString("password") }
+            val tlsObj = outbound.optJSONObject("tls")
+            val isReality = tlsObj?.optJSONObject("reality")?.optBoolean("enabled", false) == true
+            val security = when {
+                isReality -> "reality"
+                tlsObj?.optBoolean("enabled", false) == true -> "tls"
+                else -> "none"
+            }
+            val sni = tlsObj?.optString("server_name").orEmpty()
+            val transObj = outbound.optJSONObject("transport")
+            val network = transObj?.optString("type").orEmpty().ifBlank { "tcp" }
+            val path = transObj?.optString("path").orEmpty().ifBlank { transObj?.optString("service_name").orEmpty() }
+            val hostHeader = transObj?.optJSONObject("headers")?.optString("Host").orEmpty()
+                .ifBlank { transObj?.optString("host").orEmpty() }
+            val (code, name, flag) = inferGeo(tag, server, sni, "")
+            val uri = if (uuid.isNotBlank()) "$rawType://$uuid@$server:$port#$tag" else "$rawType://$server:$port#$tag"
+            return ProxyConfig(
+                id = UUID.randomUUID().toString(),
+                name = tag,
+                protocol = protocolType,
+                server = server,
+                port = port,
+                rawUri = uri,
+                uuidOrPassword = uuid,
+                security = security,
+                network = network,
+                path = path,
+                sni = sni,
+                hostHeader = hostHeader,
+                countryCode = code,
+                countryName = name,
+                flagEmoji = flag,
+                rawOutboundJson = outbound.toString()
+            )
+        }
+
+        // Case B: Xray outbound JSON (uses `settings.vnext` or `settings.servers` + `streamSettings`)
+        val settingsObj = outbound.optJSONObject("settings") ?: return null
+        val stream = outbound.optJSONObject("streamSettings")
+        val tag = outbound.optString("tag").ifBlank { "$rawType-xray" }
+        var server = ""
+        var port = 0
+        var credential = ""
+        val sb = JSONObject().put("type", protocolType.singBoxType()).put("tag", "proxy")
+
+        when (protocolType) {
+            ProtocolType.VLESS, ProtocolType.VMESS -> {
+                val vnext = settingsObj.optJSONArray("vnext")?.optJSONObject(0) ?: return null
+                server = vnext.optString("address").trim()
+                port = vnext.optInt("port", 0)
+                val user = vnext.optJSONArray("users")?.optJSONObject(0) ?: return null
+                credential = user.optString("id").trim()
+                if (server.isBlank() || port !in 1..65535 || credential.isBlank()) return null
+                sb.put("server", server).put("server_port", port).put("uuid", credential)
+                if (protocolType == ProtocolType.VLESS) {
+                    val flow = user.optString("flow").trim()
+                    if (flow.isNotBlank()) sb.put("flow", flow)
+                } else {
+                    sb.put("security", user.optString("security").ifBlank { "auto" })
+                    sb.put("alter_id", user.optInt("alterId", 0))
+                }
+            }
+            ProtocolType.TROJAN, ProtocolType.SHADOWSOCKS -> {
+                val srv = settingsObj.optJSONArray("servers")?.optJSONObject(0) ?: return null
+                server = srv.optString("address").trim()
+                port = srv.optInt("port", 0)
+                credential = srv.optString("password").trim()
+                if (server.isBlank() || port !in 1..65535 || credential.isBlank()) return null
+                sb.put("server", server).put("server_port", port).put("password", credential)
+                if (protocolType == ProtocolType.SHADOWSOCKS) {
+                    val method = srv.optString("method").trim()
+                    if (method.isBlank()) return null
+                    sb.put("method", method)
+                }
+            }
+            else -> return null
+        }
+
+        val net = stream?.optString("network").orEmpty().lowercase().ifBlank { "tcp" }
+        val rawSec = stream?.optString("security").orEmpty().lowercase().ifBlank { "none" }
+        var sni = ""
+        var path = ""
+        var hostHeader = ""
+
+        if (rawSec == "tls" || rawSec == "reality") {
+            val secCfg = stream?.optJSONObject(if (rawSec == "reality") "realitySettings" else "tlsSettings")
+            sni = secCfg?.optString("serverName").orEmpty()
+            val fp = secCfg?.optString("fingerprint").orEmpty()
+            val tlsObj = JSONObject().put("enabled", true)
+            if (sni.isNotBlank()) tlsObj.put("server_name", sni)
+            if (fp.isNotBlank()) tlsObj.put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+            if (rawSec == "reality") {
+                val pbk = secCfg?.optString("publicKey").orEmpty()
+                if (pbk.isBlank()) return null
+                val sid = secCfg?.optString("shortId").orEmpty()
+                val realityObj = JSONObject().put("enabled", true).put("public_key", pbk)
+                if (sid.isNotBlank()) realityObj.put("short_id", sid)
+                tlsObj.put("reality", realityObj)
+            } else if (secCfg?.optBoolean("allowInsecure", false) == true) {
+                tlsObj.put("insecure", true)
+            }
+            sb.put("tls", tlsObj)
+        }
+
+        when (net) {
+            "ws" -> {
+                val ws = stream?.optJSONObject("wsSettings")
+                path = ws?.optString("path").orEmpty()
+                hostHeader = ws?.optJSONObject("headers")?.optString("Host").orEmpty()
+            }
+            "grpc" -> {
+                val grpc = stream?.optJSONObject("grpcSettings")
+                path = grpc?.optString("serviceName").orEmpty()
+            }
+            "httpupgrade" -> {
+                val hu = stream?.optJSONObject("httpupgradeSettings")
+                path = hu?.optString("path").orEmpty()
+                hostHeader = hu?.optString("host").orEmpty()
+            }
+        }
+        buildSingBoxTransportFromFields(net, path, hostHeader, path)?.let { sb.put("transport", it) }
+
+        val (code, name, flag) = inferGeo(tag, server, sni, "")
+        val uri = "$rawType://$credential@$server:$port?security=$rawSec&type=$net" +
+            (if (sni.isNotBlank()) "&sni=$sni" else "") +
+            "#$tag"
+        return ProxyConfig(
+            id = UUID.randomUUID().toString(),
+            name = tag,
+            protocol = protocolType,
+            server = server,
+            port = port,
+            rawUri = uri,
+            uuidOrPassword = credential,
+            security = rawSec,
+            network = net,
+            path = path,
+            sni = sni,
+            hostHeader = hostHeader,
+            countryCode = code,
+            countryName = name,
+            flagEmoji = flag,
+            rawOutboundJson = sb.toString()
+        )
+    }
+
+    private fun buildSingBoxTransportFromFields(
+        network: String,
+        path: String,
+        hostHeader: String,
+        serviceName: String
+    ): JSONObject? {
+        return when (network.lowercase().trim()) {
+            "ws", "websocket" -> JSONObject()
+                .put("type", "ws")
+                .put("path", if (path.startsWith("/")) path else "/${path.trim()}")
+                .apply {
+                    if (hostHeader.isNotBlank()) put("headers", JSONObject().put("Host", hostHeader.trim()))
+                }
+            "grpc" -> {
+                val sn = serviceName.ifBlank { path.trimStart('/') }.trim()
+                if (sn.isBlank()) null else JSONObject().put("type", "grpc").put("service_name", sn)
+            }
+            "httpupgrade" -> JSONObject()
+                .put("type", "httpupgrade")
+                .put("path", if (path.startsWith("/")) path else "/${path.trim()}")
+                .apply {
+                    if (hostHeader.isNotBlank()) put("host", hostHeader.trim())
+                }
+            else -> null
+        }
+    }
+
+    private fun ProtocolType.singBoxType(): String = when (this) {
+        ProtocolType.VLESS -> "vless"
+        ProtocolType.VMESS -> "vmess"
+        ProtocolType.TROJAN -> "trojan"
+        ProtocolType.SHADOWSOCKS -> "shadowsocks"
+        ProtocolType.HYSTERIA2 -> "hysteria2"
+        ProtocolType.TUIC -> "tuic"
+        ProtocolType.ANYTLS -> "anytls"
+        ProtocolType.WIREGUARD -> "wireguard"
+        ProtocolType.SOCKS -> "socks"
+        ProtocolType.SSH -> "ssh"
+        ProtocolType.OTHER -> "direct"
     }
 
     private fun extractYamlField(block: String, key: String): String? {

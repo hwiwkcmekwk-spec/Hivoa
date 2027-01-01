@@ -15,10 +15,10 @@ import com.example.model.IpLocationInfo
 import com.example.model.PingStatus
 import com.example.model.ProtocolType
 import com.example.model.ProxyConfig
-import com.example.network.HealthCheckConfig
-import com.example.network.HealthChecker
 import com.example.network.IpGeoResolver
+import com.example.network.OfflineGeoDatabase
 import com.example.parser.ConfigParser
+import com.example.vpn.VpnSettingsStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,7 +43,7 @@ class ConfigHubViewModel : ViewModel() {
 
     private var appContext: Context? = null
 
-    private val _configs = MutableStateFlow<List<ProxyConfig>>(ConfigRepository.getPreloadedConfigs())
+    private val _configs = MutableStateFlow<List<ProxyConfig>>(emptyList())
     val configs: StateFlow<List<ProxyConfig>> = _configs.asStateFlow()
 
     private val _isExtracting = MutableStateFlow(false)
@@ -193,7 +193,6 @@ class ConfigHubViewModel : ViewModel() {
     private var storageLoaded = false
     private var pingJob: Job? = null
     private var extractJob: Job? = null
-    private val healthChecker by lazy { HealthChecker(HealthCheckConfig(timeoutMs = 500L, maxConcurrency = 24)) }
 
     /**
      * Cancels active network scans/syncs when the UI moves to background (ON_STOP)
@@ -222,12 +221,10 @@ class ConfigHubViewModel : ViewModel() {
 
     override fun onCleared() {
         onAppBackground()
-        healthChecker.release()
         super.onCleared()
     }
 
     init {
-        _configs.value = ConfigRepository.getPreloadedConfigs()
         fetchMyIp()
     }
 
@@ -251,31 +248,7 @@ class ConfigHubViewModel : ViewModel() {
                 if (vault.lastSyncAtMs > 0L) {
                     _lastSyncAtMs.value = vault.lastSyncAtMs
                 }
-                // Automatically verify any unverified server IPs so flags are always real
-                if (_configs.value.any { !it.ipVerified }) {
-                    resolveUnverifiedCountriesSilently()
-                }
             }
-        }
-    }
-
-    private fun resolveUnverifiedCountriesSilently() {
-        val snapshotList = _configs.value
-        val unverified = snapshotList.filter { !it.ipVerified }
-        if (unverified.isEmpty()) return
-        viewModelScope.launch {
-            try {
-                val indexMap = snapshotList.mapIndexed { idx, c -> c.id to idx }.toMap()
-                ConfigRepository.batchResolveCountries(unverified, forceRefresh = false) { _, resolvedMap ->
-                    _configs.value = _configs.value.map { existing ->
-                        val updated = resolvedMap[existing.id] ?: return@map existing
-                        if (updated.ipVerified && existing.name.startsWith("Hiva Config")) {
-                            ConfigRepository.renameConfigToAppName(updated, indexMap[existing.id] ?: 0)
-                        } else updated
-                    }
-                }
-                persistConfigs()
-            } catch (_: Exception) {}
         }
     }
 
@@ -340,12 +313,9 @@ class ConfigHubViewModel : ViewModel() {
     fun fetchMyIp() {
         viewModelScope.launch {
             try {
+                // Direct device public IP ONLY — never overwrites tunnel exit GeoIP!
                 val ip = IpGeoResolver.getMyPublicIp()
                 _myIpInfo.value = ip
-                if (com.example.vpn.VpnStateHolder.telemetry.value.state == com.example.vpn.VpnConnectionState.CONNECTED) {
-                    com.example.vpn.VpnStateHolder.setExitGeo(ip)
-                    appContext?.let { com.example.vpn.HivaVpnWidgetProvider.updateAll(it) }
-                }
             } catch (_: Exception) {}
         }
     }
@@ -355,16 +325,18 @@ class ConfigHubViewModel : ViewModel() {
             val currentList = _configs.value
             val currentKeys = currentList.map { it.deduplicationKey }.toSet()
             val rawNew = fetched.filter { it.deduplicationKey !in currentKeys }
-            val namedNew = rawNew.mapIndexed { idx, cfg ->
-                ConfigRepository.renameConfigToAppName(cfg, currentList.size + idx)
+            val shouldRename = VpnSettingsStore.settings.value.renameConfigsToAppName
+            val processedNew = if (shouldRename) {
+                rawNew.mapIndexed { idx, cfg ->
+                    ConfigRepository.renameConfigToAppName(cfg, currentList.size + idx)
+                }
+            } else {
+                rawNew
             }
-            val merged = (namedNew + currentList).distinctBy { it.deduplicationKey }
+            val merged = (processedNew + currentList).distinctBy { it.deduplicationKey }
             _configs.value = merged
             persistConfigs()
-            if (namedNew.isNotEmpty()) {
-                resolveUnverifiedCountriesSilently()
-            }
-            Pair(namedNew.size, merged.size)
+            Pair(processedNew.size, merged.size)
         }
 
     /**
@@ -382,6 +354,7 @@ class ConfigHubViewModel : ViewModel() {
                 val agg = ConfigRepository.fetchFromAllSources(
                     sources = targetSources,
                     perSourceLimit = 75,
+                    useMirrorsForCustom = VpnSettingsStore.settings.value.useMirrorsForCustomSub,
                     onSourceUpdate = { result ->
                         _sourceResults.update { it + (result.sourceId to result) }
                     }
@@ -409,49 +382,6 @@ class ConfigHubViewModel : ViewModel() {
         }
     }
 
-    /**
-     * Strict 500ms concurrent HealthChecker pass: filters dead nodes and sorts survivors by latency.
-     */
-    fun runStrictHealthCheck(timeoutMs: Long = 500L) {
-        if (_isTestingPing.value) return
-        val targets = _configs.value
-        if (targets.isEmpty()) return
-        pingJob?.cancel()
-        pingJob = viewModelScope.launch {
-            _isTestingPing.value = true
-            _activeTestLabel.value = "غربالگری سریع ${timeoutMs}ms"
-            _totalToTest.value = targets.size
-            _testedCount.value = 0
-            _testingProgress.value = 0f
-            try {
-                val checker = HealthChecker(HealthCheckConfig(timeoutMs = timeoutMs, maxConcurrency = 24))
-                val sortedAlive = try {
-                    checker.checkAndSort(targets)
-                } finally {
-                    checker.release()
-                }
-                val aliveMap = sortedAlive.associateBy { it.id }
-                _configs.update { current ->
-                    val updated = current.map { cfg ->
-                        aliveMap[cfg.id] ?: cfg.copy(isAlive = false, pingMs = -1L, pingStatus = PingStatus.TIMEOUT)
-                    }
-                    updated.sortedWith(
-                        compareBy<ProxyConfig> { if (it.isAlive && it.pingMs > 0) 0 else 1 }
-                            .thenBy { if (it.pingMs > 0) it.pingMs else Long.MAX_VALUE }
-                    )
-                }
-                _testedCount.value = targets.size
-                _testingProgress.value = 1f
-                persistConfigs()
-                _statusMessage.value = "${sortedAlive.size} سرور سریع‌تر از ${timeoutMs}ms شناسایی شد."
-            } catch (ce: CancellationException) {
-                throw ce
-            } finally {
-                _isTestingPing.value = false
-            }
-        }
-    }
-
     fun extractFromSource(source: ConfigSource) {
         if (_isExtracting.value) return
         viewModelScope.launch {
@@ -461,7 +391,13 @@ class ConfigHubViewModel : ViewModel() {
             )
             _statusMessage.value = "در حال دریافت کانفیگ‌ها از ${source.name}..."
             try {
-                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(source.url, maxNodes = 250)
+                val isBuiltIn = ConfigRepository.defaultSources.any { it.id == source.id }
+                val useMirrors = isBuiltIn || VpnSettingsStore.settings.value.useMirrorsForCustomSub
+                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(
+                    url = source.url,
+                    maxNodes = 250,
+                    useMirrors = useMirrors
+                )
                 if (fetched.isNotEmpty()) {
                     _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(fetched)
@@ -502,7 +438,12 @@ class ConfigHubViewModel : ViewModel() {
             _isExtracting.value = true
             _statusMessage.value = "در حال اتصال به لینک سفارشی..."
             try {
-                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(url, maxNodes = 400)
+                val useMirrors = VpnSettingsStore.settings.value.useMirrorsForCustomSub
+                val (fetched, usedMirror, meta) = ConfigRepository.fetchFromUrlWithMeta(
+                    url = url,
+                    maxNodes = 400,
+                    useMirrors = useMirrors
+                )
                 if (fetched.isNotEmpty()) {
                     _lastSyncAtMs.value = System.currentTimeMillis()
                     val (added, total) = mergeFetchedConfigs(fetched)
@@ -547,7 +488,7 @@ class ConfigHubViewModel : ViewModel() {
                 if (parsed.isNotEmpty()) {
                     val (added, total) = mergeFetchedConfigs(parsed)
                     _statusMessage.value = if (added > 0) {
-                        "$added کانفیگ با نام Hiva Config از متن اضافه شد (مجموع: $total)"
+                        "$added کانفیگ تازه از متن اضافه شد (مجموع: $total)"
                     } else {
                         "${parsed.size} کانفیگ شناسایی شد (تماماً در لیست فعلی وجود داشتند)"
                     }
@@ -665,7 +606,7 @@ class ConfigHubViewModel : ViewModel() {
             _configs.value = _configs.value.map {
                 if (it.id == configId) it.copy(pingStatus = PingStatus.TESTING) else it
             }
-            val result = ConfigRepository.testConfigPing(target, realDelay = realDelay, resolveIp = true)
+            val result = ConfigRepository.testConfigPing(target, realDelay = realDelay, resolveIp = false)
             _configs.value = _configs.value.map {
                 if (it.id == configId) result else it
             }
@@ -674,13 +615,13 @@ class ConfigHubViewModel : ViewModel() {
     }
 
     fun restoreDefaultConfigs() {
-        _configs.value = ConfigRepository.getPreloadedConfigs()
+        _configs.value = emptyList()
         _filterAliveOnly.value = false
         _filterGeminiOnly.value = false
         _searchQuery.value = ""
         _selectedProtocol.value = null
         persistConfigs()
-        _statusMessage.value = "${_configs.value.size} کانفیگ پیش‌فرض Hiva بارگذاری شد."
+        _statusMessage.value = "هنوز سروری ذخیره نشده؛ از منابع عمومی دریافت کن."
     }
 
     fun removeDeadConfigs() {
@@ -708,7 +649,8 @@ class ConfigHubViewModel : ViewModel() {
         }
         viewModelScope.launch {
             _isDetectingCountry.value = true
-            _statusMessage.value = "در حال استعلام IP واقعی همه سرورها..."
+            val requestCount = currentList.map { it.server.trim() }.distinct().size
+            _statusMessage.value = "در حال استعلام موقعیت واقعی برای $requestCount آدرس (HTTPS)..."
             try {
                 IpGeoResolver.clearCache()
                 val orderedIds = currentList.map { it.id }
@@ -716,7 +658,7 @@ class ConfigHubViewModel : ViewModel() {
                 ConfigRepository.batchResolveCountries(currentList, forceRefresh = true) { _, snapshot ->
                     val merged = orderedIds.mapNotNull { id ->
                         val item = snapshot[id] ?: return@mapNotNull null
-                        if (item.name.startsWith("Hiva Config")) {
+                        if (VpnSettingsStore.settings.value.renameConfigsToAppName && item.name.startsWith("Hiva Config")) {
                             ConfigRepository.renameConfigToAppName(item, indexMap[id] ?: 0)
                         } else item
                     }
@@ -789,51 +731,30 @@ class ConfigHubViewModel : ViewModel() {
     }
 
     fun testGeminiAiAll() {
-        if (_isTestingPing.value) return
-        val currentList = _configs.value
-        if (currentList.isEmpty()) {
-            _statusMessage.value = "لیست کانفیگ‌ها خالی است."
+        val isConnected = com.example.vpn.VpnStateHolder.telemetry.value.state == com.example.vpn.VpnConnectionState.CONNECTED
+        if (!isConnected) {
+            _statusMessage.value = "برای تست واقعی دسترسی به Gemini ابتدا VPN را متصل کنید تا تست از داخل تونل انجام شود."
             return
         }
-
-        val aliveConfigs = currentList.filter { it.isAlive }
-        val targets = if (aliveConfigs.isNotEmpty()) aliveConfigs else currentList
-
-        pingJob?.cancel()
-        pingJob = viewModelScope.launch {
+        val activeId = com.example.vpn.VpnStateHolder.telemetry.value.activeConfigId
+        viewModelScope.launch {
             _isTestingPing.value = true
-            _totalToTest.value = targets.size
-            _testedCount.value = 0
-            _testingProgress.value = 0f
-            _activeTestLabel.value = "بررسی واقعی دسترسی Gemini AI"
-
-            val orderedIds = currentList.map { it.id }
-            val targetIds = targets.map { it.id }.toSet()
-            _configs.value = currentList.map {
-                if (it.id in targetIds) it.copy(geminiStatus = GeminiStatus.TESTING) else it
-            }
-
+            _activeTestLabel.value = "بررسی دسترسی Gemini از داخل تونل"
             try {
-                ConfigRepository.batchTestGemini(targets) { count, snapshot ->
-                    _configs.update { current ->
-                        val byId = current.associateBy { it.id }
-                        orderedIds.mapNotNull { id -> snapshot[id] ?: byId[id] }
+                val (status, latency) = com.example.network.PingTester.testGeminiThroughTunnel()
+                if (!activeId.isNullOrBlank()) {
+                    _configs.update { list ->
+                        list.map {
+                            if (it.id == activeId) it.copy(geminiStatus = status, geminiLatencyMs = latency) else it
+                        }
                     }
-                    _testedCount.value = count
-                    _testingProgress.value = if (targets.isNotEmpty()) count.toFloat() / targets.size else 1f
+                    persistConfigs()
                 }
-
-                persistConfigs()
-                val geminiReadyCount = _configs.value.count { it.geminiStatus == GeminiStatus.SUPPORTED }
-                _statusMessage.value = if (geminiReadyCount > 0) {
-                    "تست Gemini تمام شد: $geminiReadyCount سرور سازگار تایید شد."
+                _statusMessage.value = if (status == GeminiStatus.SUPPORTED) {
+                    "دسترسی به Gemini از داخل تونل تأیید شد (${latency}ms)."
                 } else {
-                    "در مسیر فعلی، دسترسی مستقیم به Gemini تایید نشد."
+                    "دسترسی به Gemini از داخل تونل تأیید نشد."
                 }
-                if (geminiReadyCount > 0) {
-                    _filterGeminiOnly.value = true
-                }
-            } catch (_: CancellationException) {
             } finally {
                 _isTestingPing.value = false
             }
@@ -841,16 +762,24 @@ class ConfigHubViewModel : ViewModel() {
     }
 
     fun testSingleConfigGemini(configId: String) {
-        val target = _configs.value.find { it.id == configId } ?: return
+        val isConnected = com.example.vpn.VpnStateHolder.telemetry.value.state == com.example.vpn.VpnConnectionState.CONNECTED
+        if (!isConnected) {
+            _statusMessage.value = "تست Gemini فقط وقتی VPN متصل است و از داخل تونل انجام می‌شود."
+            return
+        }
         viewModelScope.launch {
-            _configs.value = _configs.value.map {
-                if (it.id == configId) it.copy(geminiStatus = GeminiStatus.TESTING) else it
-            }
-            val result = ConfigRepository.testConfigGemini(target)
-            _configs.value = _configs.value.map {
-                if (it.id == configId) result else it
+            val (status, latency) = com.example.network.PingTester.testGeminiThroughTunnel()
+            _configs.update { list ->
+                list.map {
+                    if (it.id == configId) it.copy(geminiStatus = status, geminiLatencyMs = latency) else it
+                }
             }
             persistConfigs()
+            _statusMessage.value = if (status == GeminiStatus.SUPPORTED) {
+                "دسترسی Gemini از داخل تونل: ${latency}ms"
+            } else {
+                "دسترسی Gemini از داخل تونل تأیید نشد."
+            }
         }
     }
 
@@ -862,7 +791,7 @@ class ConfigHubViewModel : ViewModel() {
         }
         val text = readyConfigs.joinToString("\n") { it.rawUri }
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Gemini Ready Configs", text)
+        val clip = ClipData.newPlainText("Hiva Configs", text)
         clipboard.setPrimaryClip(clip)
         _statusMessage.value = "${readyConfigs.size} کانفیگ تاییدشده Gemini کپی شد."
     }
@@ -910,8 +839,7 @@ class ConfigHubViewModel : ViewModel() {
         var updatedCount = 0
         val next = _configs.value.map { cfg ->
             val isCdn = cfg.countryCode.equals("CDN", ignoreCase = true) ||
-                cfg.network.equals("ws", ignoreCase = true) ||
-                cfg.network.equals("grpc", ignoreCase = true)
+                OfflineGeoDatabase.isCdnOrAnycast(cfg.server)
             if (isCdn && cfg.server != cleanIp) {
                 val updatedUri = com.example.network.CloudflareCleanIpScanner.applyCleanIpToUri(
                     rawUri = cfg.rawUri,

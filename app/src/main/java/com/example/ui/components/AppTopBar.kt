@@ -166,11 +166,14 @@ fun AppTopBar(
                         fontSize = 13.sp
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    ScrambleText(
+                    Text(
                         text = myIpInfo?.ip?.takeIf { it.isNotBlank() } ?: "بررسی IP",
                         color = if (!myIpInfo?.ip.isNullOrBlank()) AppleTextPrimary else AppleTextSecondary,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Icon(

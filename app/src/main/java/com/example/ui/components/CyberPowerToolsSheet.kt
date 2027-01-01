@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -580,6 +581,7 @@ private fun CfScannerTabContent(onApplyCleanIp: (String) -> Int) {
 
 @Composable
 private fun LeakGuardTabContent(isVpnConnected: Boolean) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberLuxuryHaptics()
     var isTesting by remember { mutableStateOf(false) }
@@ -615,20 +617,20 @@ private fun LeakGuardTabContent(isVpnConnected: Boolean) {
                     )
                     Column {
                         Text(
-                            text = "سپر تست نشت DNS و IPv6",
+                            text = "بررسی IP و IPv6",
                             color = AppleTextPrimary,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "بررسی واقعی IP خروجی IPv4، کشور، اپراتور و نشت IPv6",
+                            text = "بررسی واقعی IP خروجی IPv4، کشور، اپراتور و وضعیت IPv6 از داخل تونل",
                             color = AppleTextSecondary,
                             fontSize = 11.sp
                         )
                     }
                 }
                 LuxuryButton(
-                    text = if (isTesting) "در حال بررسی..." else "اجرای تست نشت واقعی",
+                    text = if (isTesting) "در حال بررسی..." else "اجرای بررسی IP و IPv6",
                     isLoading = isTesting,
                     icon = Icons.Rounded.Shield,
                     containerColor = AppleGreen,
@@ -645,6 +647,20 @@ private fun LeakGuardTabContent(isVpnConnected: Boolean) {
                         }
                     },
                     modifier = Modifier.testTag("run_leak_test_button")
+                )
+                LuxuryOutlinedButton(
+                    text = "تست کامل نشت DNS در مرورگر",
+                    icon = Icons.Rounded.Public,
+                    accentColor = AppleTeal,
+                    height = 44.dp,
+                    onClick = {
+                        haptics.tap()
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(DnsLeakTester.EXTERNAL_DNS_LEAK_URL))
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier.testTag("open_external_dns_leak_button")
                 )
             }
         }
@@ -665,7 +681,7 @@ private fun LeakGuardTabContent(isVpnConnected: Boolean) {
                     Text(r.errorMessage, color = AppleTextPrimary, fontSize = 12.sp)
                 }
             } else {
-                val accent = if (r.dnsSafe) AppleGreen else AppleOrange
+                val accent = if (r.ipCheckPassed) AppleGreen else AppleOrange
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -688,11 +704,12 @@ private fun LeakGuardTabContent(isVpnConnected: Boolean) {
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     LeakMetricRow("IPv4 عمومی", r.publicIp.ifBlank { "—" })
+                    LeakMetricRow("مسیر درخواست", if (r.routedThroughTunnel) "از داخل تونل" else "مستقیم")
                     LeakMetricRow("موقعیت", "${r.countryName} (${r.countryCode})".trim())
                     LeakMetricRow("ISP / سازمان", r.isp.ifBlank { "—" })
                     LeakMetricRow(
                         "وضعیت IPv6",
-                        if (r.ipv6Exposed) "نشت: ${r.ipv6Address}" else "امن / مسدود"
+                        if (r.ipv6Exposed) "نشت: ${r.ipv6Address}" else "امن / بدون نشت"
                     )
                 }
             }

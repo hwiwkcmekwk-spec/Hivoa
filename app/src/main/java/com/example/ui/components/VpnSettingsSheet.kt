@@ -69,7 +69,11 @@ import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.HivaTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.ui.platform.LocalContext
 import com.example.model.ProxyConfig
+import com.example.vpn.CoreVersionInfo
 import com.example.vpn.DNS_PRESETS
 import com.example.vpn.DnsMode
 import com.example.vpn.POPULAR_BYPASS_APPS
@@ -92,6 +96,7 @@ fun VpnSettingsSheetOverlay(
     onApplyAndReconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
 
@@ -180,13 +185,13 @@ fun VpnSettingsSheetOverlay(
                                 }
                                 Column {
                                     Text(
-                                        text = "تنظیمات هسته توربو v7.0",
+                                        text = "تنظیمات هسته",
                                         color = AppleTextPrimary,
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "sing-box 1.12 • ${settings.engineSummary} • MTU ${settings.effectiveMtu}",
+                                        text = "${CoreVersionInfo.displayVersion()} • ${settings.engineSummary} • MTU ${settings.effectiveMtu}",
                                         color = AppleTextSecondary,
                                         fontSize = 11.sp,
                                         fontFamily = FontFamily.Monospace
@@ -219,11 +224,11 @@ fun VpnSettingsSheetOverlay(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            // 1. TUN Stack
+                            // 1. TUN Stack (Advanced)
                             SettingsSection(
                                 icon = Icons.Rounded.Memory,
                                 iconTint = paletteColors.accent,
-                                title = "پشته تونل (TUN Stack)"
+                                title = "پشته تونل (پیشرفته)"
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TunStackMode.entries.forEach { mode ->
@@ -385,16 +390,107 @@ fun VpnSettingsSheetOverlay(
                                         HorizontalHairline()
                                         SettingsToggleRow(
                                             title = "اشتراک‌گذاری LAN / Hotspot",
-                                            subtitle = "پراکسی mixed روی پورت ${settings.effectiveLanPort} برای دستگاه‌های دیگر",
+                                            subtitle = "پراکسی mixed با رمز عبور روی پورت ${settings.effectiveLanPort}",
                                             checked = settings.enableLanShare,
-                                            onCheckedChange = { v -> onUpdate { it.copy(enableLanShare = v) } }
+                                            onCheckedChange = { v ->
+                                                onUpdate { cur ->
+                                                    val pass = if (v && cur.lanProxyPass.isBlank()) {
+                                                        VpnSettings.generateRandomPassword()
+                                                    } else cur.lanProxyPass
+                                                    val port = if (v && cur.lanProxyPort == 0) {
+                                                        VpnSettings.generateRandomLanPort()
+                                                    } else cur.lanProxyPort
+                                                    cur.copy(enableLanShare = v, lanProxyPass = pass, lanProxyPort = port)
+                                                }
+                                            }
                                         )
+                                        if (settings.enableLanShare) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(AppleOrange.copy(alpha = 0.12f))
+                                                    .border(0.6.dp, AppleOrange.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "هشدار امنیتی: فقط روی شبکه محلی مطمئن فعال کنید.",
+                                                    color = AppleOrange,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "نام کاربری: ${settings.lanProxyUser}  |  رمز: ${settings.lanProxyPass.ifBlank { "تنظیم‌نشده" }}  |  پورت: ${settings.effectiveLanPort}",
+                                                    color = AppleTextPrimary,
+                                                    fontSize = 10.5.sp,
+                                                    fontFamily = FontFamily.Monospace
+                                                )
+                                                LuxuryOutlinedButton(
+                                                    text = "تولید رمز و پورت جدید",
+                                                    accentColor = AppleOrange,
+                                                    height = 38.dp,
+                                                    onClick = {
+                                                        haptics.tick()
+                                                        onUpdate {
+                                                            it.copy(
+                                                                lanProxyPass = VpnSettings.generateRandomPassword(),
+                                                                lanProxyPort = VpnSettings.generateRandomLanPort()
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "Kill Switch (مسدودسازی نشت)",
+                                            subtitle = "جلوگیری از خروج ترافیک بدون تونل؛ برای مسدودسازی کامل Always-on VPN سیستم را هم فعال کنید",
+                                            checked = settings.enableKillSwitch,
+                                            onCheckedChange = { v -> onUpdate { it.copy(enableKillSwitch = v) } }
+                                        )
+                                        if (settings.enableKillSwitch) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            ) {
+                                                LuxuryOutlinedButton(
+                                                    text = "باز کردن تنظیمات VPN سیستم",
+                                                    accentColor = AppleTeal,
+                                                    height = 40.dp,
+                                                    onClick = {
+                                                        haptics.tap()
+                                                        runCatching {
+                                                            context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                        }
                                         HorizontalHairline()
                                         SettingsToggleRow(
                                             title = "اتصال چندپرشی (Multi-Hop)",
                                             subtitle = "عبور زنجیره‌ای ترافیک از یک سرور رله قبل از خروج",
                                             checked = settings.multiHopEnabled,
                                             onCheckedChange = { v -> onUpdate { it.copy(multiHopEnabled = v) } }
+                                        )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "تغییر نام کانفیگ‌ها به نام برنامه",
+                                            subtitle = "در صورت خاموش بودن، نام اصلی سرور حفظ می‌شود",
+                                            checked = settings.renameConfigsToAppName,
+                                            onCheckedChange = { v -> onUpdate { it.copy(renameConfigsToAppName = v) } }
+                                        )
+                                        HorizontalHairline()
+                                        SettingsToggleRow(
+                                            title = "استفاده از آینه برای سابسکریپشن شخصی",
+                                            subtitle = "خاموش به‌صورت پیش‌فرض تا آدرس سابسکریپشن خصوصی به سرویس‌های واسط ارسال نشود",
+                                            checked = settings.useMirrorsForCustomSub,
+                                            onCheckedChange = { v -> onUpdate { it.copy(useMirrorsForCustomSub = v) } }
                                         )
                                     }
                                 }

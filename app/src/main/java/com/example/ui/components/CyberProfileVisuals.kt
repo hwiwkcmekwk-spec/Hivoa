@@ -79,6 +79,7 @@ import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.CoreVersionInfo
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
@@ -408,12 +409,11 @@ fun HolographicBadgeCard(
                             .background(statusColor)
                     )
                     Text(
-                        text = if (isTunnelLive) "TUNNEL // LIVE" else "ZERO-TRUST // PASS",
+                        text = if (isTunnelLive) "تونل فعال" else "آماده اتصال",
                         color = statusColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.2.sp
                     )
                 }
 
@@ -543,16 +543,16 @@ fun HolographicBadgeCard(
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "ENCRYPTED CORE • SING-BOX 1.12",
+                    text = CoreVersionInfo.displayVersion(),
                     color = paletteColors.secondaryAccent,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = FontFamily.Monospace,
-                    letterSpacing = 1.1.sp
+                    letterSpacing = 0.8.sp
                 )
             }
 
-            // Copyable Real SHA-256 Identity Strip
+            // Copyable honest version / build metadata strip
             val fpInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
@@ -581,12 +581,10 @@ fun HolographicBadgeCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SHA-256 IDENTITY",
+                        text = "اطلاعات نسخه و هسته",
                         color = AppleTextTertiary,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 0.8.sp
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = fingerprintShort,
@@ -608,7 +606,7 @@ fun HolographicBadgeCard(
                 ) { copied ->
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = if (copied) "کپی شد" else "کپی اثر انگشت",
+                        contentDescription = if (copied) "کپی شد" else "کپی اطلاعات نسخه",
                         tint = if (copied) AppleGreen else AppleTextSecondary,
                         modifier = Modifier.size(16.dp)
                     )
@@ -694,10 +692,9 @@ fun LiveOpsTerminalCard(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "hiva@ops:~# status",
+                        text = "وضعیت زنده هسته",
                         color = AppleTextSecondary,
                         fontSize = 10.5.sp,
-                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium
                     )
                 }

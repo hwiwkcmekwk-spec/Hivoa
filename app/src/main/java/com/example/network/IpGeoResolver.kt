@@ -1,5 +1,6 @@
 package com.example.network
 
+import com.example.BuildConfig
 import com.example.model.IpLocationInfo
 import com.example.model.ProxyConfig
 import com.example.util.FlagUtils
@@ -11,11 +12,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -24,16 +22,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Rock-Solid 5-Engine Real-IP Geolocation Engine (iOS Liquid Glass 2027 Edition).
+ * HTTPS-only real-IP geolocation resolver.
  *
  * Guarantees:
- * 1. NEVER trusts fake remark emojis or UUID substrings.
- * 2. Resolves REAL server IP first via bounded DNS.
- * 3. Honest Anycast labeling: Cloudflare / Fastly CDN edge IPs return "☁️ کلادفلر CDN" instead of a fake country.
- * 4. Queries `POST http://ip-api.com/batch` (chunks of 100) FIRST, then falls back in parallel across
- *    HTTPS `api.country.is`, `ipwho.is`, `freeipapi.com`, and `ipapi.co` for EVERY unresolved IP.
- * 5. Every OkHttp response is safely closed via `.use { }`.
- * 6. Unknown stays honest ("🌐 نامشخص") — NEVER stamps a bogus "DE" default.
+ * 1. Zero cleartext HTTP endpoints (strictly HTTPS: ipwho.is, api.country.is, freeipapi.com, ipapi.co).
+ * 2. Separate direct device lookup ([getMyPublicIp]) vs tunnel-exit lookup ([getExitIpThroughTunnel]).
+ * 3. Honest Anycast labeling: Cloudflare / Fastly CDN edge IPs return "☁️ کلادفلر CDN".
+ * 4. Unknown stays honest ("🌐 نامشخص") — never stamps a bogus default country.
  */
 object IpGeoResolver {
 
@@ -45,7 +40,6 @@ object IpGeoResolver {
         .connectionPool(ConnectionPool(20, 2, TimeUnit.MINUTES))
         .build()
 
-    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val ipv4Regex = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""")
 
     private val dnsExecutor = Executors.newFixedThreadPool(16) { r ->
@@ -124,16 +118,31 @@ object IpGeoResolver {
     }
 
     /**
-     * Returns the user's current public IP and verified geographic location.
+     * Returns the device's direct public IP and verified geographic location (OUTSIDE the VPN tunnel).
      */
     suspend fun getMyPublicIp(): IpLocationInfo = withContext(Dispatchers.IO) {
+        fetchSelfIpWithClient(client)
+    }
+
+    /**
+     * Returns the real VPN exit IP and verified geographic location strictly THROUGH
+     * [TunnelHttpClient] (127.0.0.1:10811 loopback mixed inbound).
+     * Never falls back to direct device network.
+     */
+    suspend fun getExitIpThroughTunnel(): IpLocationInfo = withContext(Dispatchers.IO) {
+        fetchSelfIpWithClient(TunnelHttpClient.client)
+    }
+
+    private fun fetchSelfIpWithClient(activeClient: OkHttpClient): IpLocationInfo {
+        val ua = "HivaConfig/${BuildConfig.VERSION_NAME}"
         // 1. ipwho.is (HTTPS)
         try {
             val req = Request.Builder()
                 .url("https://ipwho.is/")
                 .header("Accept", "application/json")
+                .header("User-Agent", ua)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            activeClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     if (json.optBoolean("success", true)) {
@@ -141,7 +150,7 @@ object IpGeoResolver {
                         val code = json.optString("country_code").uppercase()
                         if (ip.isNotBlank() && code.length == 2) {
                             val isp = json.optJSONObject("connection")?.optString("isp").orEmpty()
-                            return@withContext IpLocationInfo(
+                            return IpLocationInfo(
                                 ip = ip,
                                 countryCode = code,
                                 countryName = FlagUtils.getCountryDisplayName(code),
@@ -160,14 +169,15 @@ object IpGeoResolver {
             val req = Request.Builder()
                 .url("https://freeipapi.com/api/json")
                 .header("Accept", "application/json")
+                .header("User-Agent", ua)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            activeClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val ip = json.optString("ipAddress")
                     val code = json.optString("countryCode").uppercase()
                     if (ip.isNotBlank() && code.length == 2) {
-                        return@withContext IpLocationInfo(
+                        return IpLocationInfo(
                             ip = ip,
                             countryCode = code,
                             countryName = FlagUtils.getCountryDisplayName(code),
@@ -180,44 +190,20 @@ object IpGeoResolver {
             }
         } catch (_: Exception) {}
 
-        // 3. ip-api.com (HTTP fallback)
-        try {
-            val req = Request.Builder()
-                .url("http://ip-api.com/json/?fields=status,countryCode,city,isp,query")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    if (json.optString("status") == "success") {
-                        val code = json.optString("countryCode").uppercase()
-                        if (code.length == 2) {
-                            return@withContext IpLocationInfo(
-                                ip = json.optString("query"),
-                                countryCode = code,
-                                countryName = FlagUtils.getCountryDisplayName(code),
-                                city = json.optString("city"),
-                                isp = json.optString("isp"),
-                                flagEmoji = FlagUtils.countryCodeToEmoji(code)
-                            )
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-
-        // 4. api.country.is (HTTPS minimal)
+        // 3. api.country.is (HTTPS minimal)
         try {
             val req = Request.Builder()
                 .url("https://api.country.is/")
                 .header("Accept", "application/json")
+                .header("User-Agent", ua)
                 .build()
-            client.newCall(req).execute().use { resp ->
+            activeClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val json = JSONObject(resp.body?.string().orEmpty())
                     val ip = json.optString("ip")
                     val code = json.optString("country").uppercase()
                     if (ip.isNotBlank() && code.length == 2) {
-                        return@withContext IpLocationInfo(
+                        return IpLocationInfo(
                             ip = ip,
                             countryCode = code,
                             countryName = FlagUtils.getCountryDisplayName(code),
@@ -230,13 +216,39 @@ object IpGeoResolver {
             }
         } catch (_: Exception) {}
 
-        unknownLocation()
+        // 4. ipapi.co (HTTPS)
+        try {
+            val req = Request.Builder()
+                .url("https://ipapi.co/json/")
+                .header("Accept", "application/json")
+                .header("User-Agent", ua)
+                .build()
+            activeClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val ip = json.optString("ip")
+                    val code = json.optString("country_code").uppercase()
+                    if (ip.isNotBlank() && code.length == 2 && !json.optBoolean("error", false)) {
+                        return IpLocationInfo(
+                            ip = ip,
+                            countryCode = code,
+                            countryName = FlagUtils.getCountryDisplayName(code),
+                            city = json.optString("city"),
+                            isp = json.optString("org"),
+                            flagEmoji = FlagUtils.countryCodeToEmoji(code)
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        return unknownLocation()
     }
 
     /**
      * Ultra-reliable batch GeoIP resolution for ANY number of hosts/IPs.
      * - Honest Anycast tagging for Cloudflare/Fastly edges (never assigns random fake countries).
-     * - Uses `POST http://ip-api.com/batch` in chunks of 100 first.
+     * - Uses bounded HTTPS-only GeoIP lookups with caching and concurrency limit.
      * - Falls back concurrently via HTTPS (`api.country.is` -> `ipwho.is` -> `freeipapi.com` -> `ipapi.co`)
      *   for EVERY IP missed or blocked on HTTP.
      */
@@ -276,48 +288,12 @@ object IpGeoResolver {
             uncachedIps.add(ip)
         }
 
-        // Step 3: fast batch query via http://ip-api.com/batch (chunks of 100)
-        uncachedIps.chunked(100).forEach { chunk ->
-            try {
-                val payload = JSONArray(chunk).toString()
-                val req = Request.Builder()
-                    .url("http://ip-api.com/batch?fields=status,country,countryCode,city,isp,query")
-                    .post(payload.toRequestBody(jsonMediaType))
-                    .header("Accept", "application/json")
-                    .build()
-
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val arr = JSONArray(resp.body?.string().orEmpty())
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.optJSONObject(i) ?: continue
-                            if (obj.optString("status") == "success") {
-                                val ip = obj.optString("query")
-                                val code = obj.optString("countryCode").uppercase()
-                                if (ip.isNotBlank() && code.length == 2) {
-                                    ipGeoCache[ip] = IpLocationInfo(
-                                        ip = ip,
-                                        countryCode = code,
-                                        countryName = FlagUtils.getCountryDisplayName(code),
-                                        city = obj.optString("city"),
-                                        isp = obj.optString("isp"),
-                                        flagEmoji = FlagUtils.countryCodeToEmoji(code)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        // Step 4: for EVERY IP not resolved by ip-api.com/batch (HTTP blocked / rate-limited),
-        // resolve concurrently over HTTPS fallback chain!
+        // Step 3: strictly HTTPS-only bounded lookups (no cleartext HTTP batch)
         val stillMissing = uncachedIps.filter {
-            forceRefresh && ipGeoCache[it]?.ip != it || ipGeoCache[it] == null || ipGeoCache[it]?.countryCode.isNullOrBlank()
+            forceRefresh || ipGeoCache[it] == null || ipGeoCache[it]?.countryCode.isNullOrBlank()
         }
         if (stillMissing.isNotEmpty()) {
-            val apiSem = Semaphore(10)
+            val apiSem = Semaphore(6)
             coroutineScope {
                 stillMissing.map { ip ->
                     async {
@@ -326,7 +302,6 @@ object IpGeoResolver {
                             if (info.countryCode.isNotBlank()) {
                                 ipGeoCache[ip] = info
                             } else {
-                                // Last-resort offline fallback ONLY when every live API is unreachable
                                 val offlineCode = OfflineGeoDatabase.lookupSubnetCountry(ip)
                                 if (!offlineCode.isNullOrBlank()) {
                                     ipGeoCache[ip] = IpLocationInfo(
@@ -376,33 +351,6 @@ object IpGeoResolver {
             ipGeoCache[resolvedIp] = remote
             return@withContext remote
         }
-
-        // Final fallback: HTTP ip-api.com single JSON
-        try {
-            val req = Request.Builder()
-                .url("http://ip-api.com/json/$resolvedIp?fields=status,countryCode,city,isp,query")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    if (json.optString("status") == "success") {
-                        val code = json.optString("countryCode").uppercase()
-                        if (code.length == 2) {
-                            val info = IpLocationInfo(
-                                ip = resolvedIp,
-                                countryCode = code,
-                                countryName = FlagUtils.getCountryDisplayName(code),
-                                city = json.optString("city"),
-                                isp = json.optString("isp"),
-                                flagEmoji = FlagUtils.countryCodeToEmoji(code)
-                            )
-                            ipGeoCache[resolvedIp] = info
-                            return@withContext info
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {}
 
         val offlineCode = OfflineGeoDatabase.lookupSubnetCountry(resolvedIp)
         if (!offlineCode.isNullOrBlank()) {
@@ -502,7 +450,7 @@ object IpGeoResolver {
             val req = Request.Builder()
                 .url("https://ipapi.co/$resolvedIp/json/")
                 .header("Accept", "application/json")
-                .header("User-Agent", "HivaConfig/1.2")
+                .header("User-Agent", "HivaConfig/${BuildConfig.VERSION_NAME}")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {

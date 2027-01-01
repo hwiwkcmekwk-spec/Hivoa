@@ -15,63 +15,73 @@ data class LeakTestReport(
     val isp: String = "",
     val ipv6Exposed: Boolean = false,
     val ipv6Address: String = "",
-    val dnsSafe: Boolean = true,
+    val routedThroughTunnel: Boolean = false,
+    val ipCheckPassed: Boolean = false,
     val verdictTitle: String = "",
     val verdictDetail: String = "",
     val errorMessage: String = ""
 )
 
 /**
- * Real DNS, public IP exit, and IPv6 leak verifier using HTTPS telemetry endpoints.
+ * Verifies public IPv4/IPv6 exit address over HTTPS.
+ * When VPN is connected, all requests are routed strictly through [TunnelHttpClient]
+ * (127.0.0.1:10811 loopback mixed inbound) so they reflect the actual tunnel exit.
+ *
+ * NOTE: This does NOT perform a DNS resolver leak test. Use an external browser test
+ * (e.g. https://dnsleaktest.com) so system DNS resolution passes through the tunnel.
  */
 object DnsLeakTester {
 
-    private val client = OkHttpClient.Builder()
+    const val EXTERNAL_DNS_LEAK_URL = "https://dnsleaktest.com"
+
+    private val directClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
     suspend fun runTest(vpnConnected: Boolean): LeakTestReport = withContext(Dispatchers.IO) {
-        CoreLogBuffer.info("LEAK", "Starting IPv4/IPv6 & exit-ISP leak verification")
+        val activeClient = if (vpnConnected) TunnelHttpClient.client else directClient
+        val modeLabel = if (vpnConnected) "tunnel loopback" else "direct device network"
+        CoreLogBuffer.info("IPCHECK", "Starting IP/IPv6 check via $modeLabel")
         try {
-            val ipInfo = fetchExitInfo()
-            val ipv6Addr = fetchIpv6IfExposed()
+            val ipInfo = fetchExitInfo(activeClient)
+            val ipv6Addr = fetchIpv6IfExposed(activeClient)
             val isIranExit = ipInfo.countryCode.equals("IR", ignoreCase = true)
             val ipv6Exposed = ipv6Addr.isNotBlank()
 
-            val (safe, title, detail) = when {
+            val (passed, title, detail) = when {
                 vpnConnected && isIranExit -> Triple(
                     false,
-                    "هشدار: نشت IP شناسایی شد",
-                    "تونل فعال است اما IP خروجی هنوز داخل ایران (${ipInfo.publicIp}) دیده می‌شود."
-                )
-                ipv6Exposed && !vpnConnected -> Triple(
-                    false,
-                    "IPv6 مستقیم فعال است",
-                    "آدرس IPv6 دستگاه بدون تونل در دسترس است ($ipv6Addr)."
-                )
-                vpnConnected && !isIranExit && !ipv6Exposed -> Triple(
-                    true,
-                    "ایمن · بدون نشت IP و IPv6",
-                    "ترافیک از طریق ${ipInfo.countryName.ifBlank { ipInfo.countryCode }} (${ipInfo.isp.ifBlank { "Proxy" }}) خارج می‌شود."
+                    "هشدار: IP خروجی تونل داخل ایران است",
+                    "درخواست از داخل تونل رفت اما IP خروجی (${ipInfo.publicIp}) هنوز ایران گزارش می‌شود."
                 )
                 vpnConnected && ipv6Exposed -> Triple(
                     false,
-                    "هشدار: احتمال نشت IPv6",
-                    "IPv4 از خارج عبور می‌کند اما IPv6 ($ipv6Addr) قابل مشاهده است."
+                    "IPv6 از داخل تونل فعال است",
+                    "IPv4 از ${ipInfo.countryName.ifBlank { ipInfo.countryCode }} خارج می‌شود و IPv6 ($ipv6Addr) هم در دسترس است."
+                )
+                vpnConnected -> Triple(
+                    true,
+                    "خروجی تونل تأیید شد (IPv4)",
+                    "آدرس خروجی: ${ipInfo.publicIp} · ${ipInfo.countryName.ifBlank { ipInfo.countryCode }} (${ipInfo.isp.ifBlank { "نامشخص" }}). برای تست نشت DNS از مرورگر استفاده کنید."
+                )
+                ipv6Exposed -> Triple(
+                    false,
+                    "شبکه‌ی فعلی دستگاه (IPv4 + IPv6)",
+                    "IP عمومی بدون تونل: ${ipInfo.publicIp} · IPv6: $ipv6Addr"
                 )
                 else -> Triple(
                     true,
-                    "وضعیت فعلی بدون VPN",
-                    "IP عمومی: ${ipInfo.publicIp} (${ipInfo.countryName.ifBlank { ipInfo.countryCode }})"
+                    "شبکه‌ی فعلی دستگاه (بدون تونل)",
+                    "IP عمومی دستگاه: ${ipInfo.publicIp} (${ipInfo.countryName.ifBlank { ipInfo.countryCode.ifBlank { "نامشخص" } }})"
                 )
             }
 
-            if (safe) {
-                CoreLogBuffer.ok("LEAK", "Exit ${ipInfo.publicIp} [${ipInfo.countryCode}] · IPv6 leak=${ipv6Exposed}")
+            if (passed) {
+                CoreLogBuffer.ok("IPCHECK", "Exit ${ipInfo.publicIp} [${ipInfo.countryCode.ifBlank { "?" }}] via $modeLabel")
             } else {
-                CoreLogBuffer.warn("LEAK", title)
+                CoreLogBuffer.warn("IPCHECK", title)
             }
 
             LeakTestReport(
@@ -81,14 +91,19 @@ object DnsLeakTester {
                 isp = ipInfo.isp,
                 ipv6Exposed = ipv6Exposed,
                 ipv6Address = ipv6Addr,
-                dnsSafe = safe,
+                routedThroughTunnel = vpnConnected,
+                ipCheckPassed = passed,
                 verdictTitle = title,
                 verdictDetail = detail
             )
         } catch (e: Throwable) {
-            val msg = e.message?.take(90) ?: "خطا در بررسی نشت شبکه"
-            CoreLogBuffer.error("LEAK", msg)
-            LeakTestReport(errorMessage = msg)
+            val msg = if (vpnConnected) {
+                "بررسی از مسیر تونل ناموفق بود: ${e.message?.take(70) ?: "timeout"}"
+            } else {
+                e.message?.take(90) ?: "خطا در بررسی IP شبکه"
+            }
+            CoreLogBuffer.error("IPCHECK", msg)
+            LeakTestReport(routedThroughTunnel = vpnConnected, errorMessage = msg)
         }
     }
 
@@ -99,8 +114,7 @@ object DnsLeakTester {
         val isp: String
     )
 
-    private fun fetchExitInfo(): ExitInfo {
-        // Primary: ipwho.is (HTTPS, no key, fast JSON)
+    private fun fetchExitInfo(client: OkHttpClient): ExitInfo {
         runCatching {
             val req = Request.Builder().url("https://ipwho.is/").build()
             client.newCall(req).execute().use { resp ->
@@ -120,7 +134,6 @@ object DnsLeakTester {
                 }
             }
         }
-        // Fallback: ipify
         val req = Request.Builder().url("https://api.ipify.org?format=json").build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("پاسخ ناموفق (${resp.code})")
@@ -130,7 +143,7 @@ object DnsLeakTester {
         }
     }
 
-    private fun fetchIpv6IfExposed(): String {
+    private fun fetchIpv6IfExposed(client: OkHttpClient): String {
         return runCatching {
             val shortClient = client.newBuilder()
                 .connectTimeout(2500, TimeUnit.MILLISECONDS)

@@ -116,6 +116,7 @@ fun ConfigsScreen(
     val paletteColors = HivaTheme.colors
     val haptics = rememberLuxuryHaptics()
     val configs by viewModel.configs.collectAsState()
+    val allSources by viewModel.allSources.collectAsState()
     val filteredConfigs by viewModel.filteredConfigs.collectAsState()
     val isTestingPing by viewModel.isTestingPing.collectAsState()
     val isExtracting by viewModel.isExtracting.collectAsState()
@@ -234,6 +235,7 @@ fun ConfigsScreen(
                     protocolSegments = stats.protocolSegments,
                     isExtracting = isExtracting,
                     isTesting = isTestingPing,
+                    sourceCount = allSources.size,
                     onSmartSync = { viewModel.extractAllSourcesSmart() },
                     onOpenExtractor = onNavigateToExtractor
                 )
@@ -505,6 +507,7 @@ fun ConfigsScreen(
                     EmptyConfigsState(
                         hasAnyConfigs = configs.isNotEmpty(),
                         isExtracting = isExtracting,
+                        sourceCount = allSources.size,
                         onSmartSync = { viewModel.extractAllSourcesSmart() },
                         onClearFilters = {
                             viewModel.setSearchQuery("")
@@ -664,6 +667,7 @@ private fun QuickActionPill(
 private fun EmptyConfigsState(
     hasAnyConfigs: Boolean,
     isExtracting: Boolean,
+    sourceCount: Int,
     onSmartSync: () -> Unit,
     onClearFilters: () -> Unit
 ) {
@@ -723,7 +727,7 @@ private fun EmptyConfigsState(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (hasAnyConfigs) "سروری با فیلتر فعلی پیدا نشد" else "هنوز کانفیگی در لیست ندارید",
+                text = if (hasAnyConfigs) "سروری با فیلتر فعلی پیدا نشد" else "هنوز سروری ذخیره نشده؛ از منابع عمومی دریافت کن",
                 color = AppleTextPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -731,7 +735,7 @@ private fun EmptyConfigsState(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (hasAnyConfigs) "فیلترها را پاک کنید تا همه سرورها نمایش داده شوند" else "با یک لمس از ۸ منبع بروز گیتهاب با آینه‌های ضدتحریم کانفیگ تازه بگیرید",
+                text = if (hasAnyConfigs) "فیلترها را پاک کنید تا همه سرورها نمایش داده شوند" else "با یک لمس از $sourceCount منبع عمومی کانفیگ تازه دریافت کنید",
                 color = AppleTextSecondary,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center

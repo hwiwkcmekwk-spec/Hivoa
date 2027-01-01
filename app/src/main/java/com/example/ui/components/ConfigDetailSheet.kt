@@ -348,11 +348,13 @@ fun ConfigDetailSheetOverlay(
                                         color = AppleTextSecondary,
                                         fontSize = 11.sp
                                     )
-                                    ScrambleNumberText(
+                                    Text(
                                         text = "${active.pingMs} ms",
                                         color = statusColor,
                                         fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1
                                     )
                                 }
                                 InlinePingSparkline(
@@ -384,14 +386,6 @@ fun ConfigDetailSheetOverlay(
                             if (active.security.isNotBlank()) {
                                 HorizontalDivider(thickness = 0.5.dp, color = paletteColors.separator)
                                 DetailMetaRow(label = "امنیت", value = active.security.uppercase())
-                            }
-                            if (active.geminiStatus == GeminiStatus.SUPPORTED) {
-                                HorizontalDivider(thickness = 0.5.dp, color = paletteColors.separator)
-                                DetailMetaRow(
-                                    label = "Gemini AI",
-                                    value = if (active.geminiLatencyMs > 0) "آماده • ${active.geminiLatencyMs}ms" else "پشتیبانی می‌شود",
-                                    valueColor = GeminiPurple
-                                )
                             }
                         }
 
@@ -542,25 +536,16 @@ private fun DetailMetaRow(
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.width(12.dp))
-        if (scramble) {
-            ScrambleText(
-                text = value,
-                color = valueColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-        } else {
-            Text(
-                text = value,
-                color = valueColor,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 12.sp,
+            fontWeight = if (scramble) FontWeight.SemiBold else FontWeight.Medium,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
     }
 }
 

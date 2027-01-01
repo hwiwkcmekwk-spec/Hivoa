@@ -340,7 +340,7 @@ fun SocThreatSonarRadar(
                     RadarMetricLine("HEALTH INDEX", "$healthPct%", if (healthPct >= 40) AppleGreen else AppleOrange)
                     RadarMetricLine("ACTIVE BLIPS", "${alive.size} / ${configs.size}", AppleTeal)
                     RadarMetricLine("BEST PING", if (bestPing > 0) "${bestPing} ms" else "--", if (bestPing in 1..250) AppleGreen else AppleTextPrimary)
-                    RadarMetricLine("GEMINI READY", "$geminiCount", GeminiPurple)
+                    RadarMetricLine("GEMINI", "$geminiCount", GeminiPurple)
                 }
             }
         }
@@ -429,13 +429,13 @@ fun DnsRaceBattleCard(
             ) {
                 Column {
                     Text(
-                        text = "مسابقه زنده DNS جهانی",
+                        text = "تأخیر اتصال به سرویس‌ها",
                         color = AppleTextPrimary,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "تست همزمان Cloudflare • Google • Quad9 • OpenDNS • Gemini",
+                        text = "تست همزمان Cloudflare • Google • Quad9 • OpenDNS",
                         color = AppleTextSecondary,
                         fontSize = 10.sp,
                         maxLines = 1,
@@ -615,13 +615,13 @@ fun JitterOscilloscopeResult(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "تحلیل Jitter & Packet Loss (۳ پالس واقعی)",
+                text = "تحلیل Jitter و نرخ خطای اتصال (${summary.samplesMs.size} پالس)",
                 color = statusColor,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "LOSS ${summary.lossPercent}%",
+                text = "خطا ${summary.lossPercent}%",
                 color = if (summary.lossPercent == 0) AppleGreen else AppleRed,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Black,

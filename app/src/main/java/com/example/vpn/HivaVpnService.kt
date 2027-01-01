@@ -24,6 +24,7 @@ import com.example.R
 import com.example.model.ProxyConfig
 import com.example.network.AppError
 import com.example.network.IpGeoResolver
+import com.example.network.PingTester
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
 import io.nekohasekai.libbox.CommandClientOptions
@@ -71,16 +72,15 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Real system-wide Android VpnService powered by sing-box 1.12+ (io.nekohasekai.libbox).
+ * Real system-wide Android VpnService powered by sing-box (io.nekohasekai.libbox).
  *
- * v3.0 Engine Features:
- * - Single-node & Auto-Failover `urltest` groups (up to 12 fastest nodes)
- * - Mixed / System / gVisor TUN stacks with MTU up to 9000
- * - FakeIP DNS (with persistent cache.db) OR DoH (Cloudflare 1.1.1.1)
- * - Smart .ir Bypass routing & per-app split tunneling
- * - Automatic safe-mode fallback when checkConfig() rejects an optional feature
- * - Real in-tunnel URLTest latency probe & live traffic/connections telemetry
- * - Quick Settings tile toggle persistence
+ * Supports:
+ * - Single-node & Auto-Failover `urltest` groups (up to 16 fastest nodes)
+ * - Mixed / System / gVisor TUN stacks (auto-omits deprecated `stack` on core >= 1.15)
+ * - FakeIP DNS (with persistent cache.db) OR DoH / DoT / DoQ
+ * - Permanent loopback mixed inbound (127.0.0.1:10811) for genuine in-tunnel self-checks
+ * - Smart .ir Bypass routing, per-app split tunneling & optional Kill Switch (setBlocking)
+ * - Safe reconnect when the OS restarts the service after process death
  */
 class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
@@ -151,8 +151,31 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        if (intent == null) {
+            val saved = loadLastSession(applicationContext)
+            if (saved != null && wasSessionActive(applicationContext)) {
+                CoreLogBuffer.info("RECONNECT", "System restarted service; restoring active tunnel")
+                startFromParams(
+                    configJson = saved.configJson,
+                    fallbackJson = saved.fallbackJson,
+                    configId = saved.configId,
+                    configName = saved.configName,
+                    server = saved.server,
+                    port = saved.port,
+                    flag = saved.flag,
+                    protocol = saved.protocol,
+                    isAutoMode = saved.isAutoMode,
+                    groupSize = saved.groupSize,
+                    engineLabel = saved.engineLabel
+                )
+                return START_STICKY
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_STOP -> {
+                markSessionStopped(applicationContext, userStopped = true)
                 stopVpnInternal()
                 return START_NOT_STICKY
             }
@@ -167,6 +190,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             ACTION_TOGGLE_LAST -> {
                 val state = VpnStateHolder.telemetry.value.state
                 if (state == VpnConnectionState.CONNECTED || state == VpnConnectionState.CONNECTING) {
+                    markSessionStopped(applicationContext, userStopped = true)
                     stopVpnInternal()
                     return START_NOT_STICKY
                 }
@@ -176,6 +200,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                markSessionActive(applicationContext)
                 startFromParams(
                     configJson = saved.configJson,
                     fallbackJson = saved.fallbackJson,
@@ -226,6 +251,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                         engineLabel = engineLabel
                     )
                 )
+                markSessionActive(applicationContext)
 
                 startFromParams(
                     configJson = configJson,
@@ -351,7 +377,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
             val curSettings = VpnSettingsStore.settings.value
             if (curSettings.enableEch) CoreLogBuffer.info("ECH", "TLS 1.3 ECH enabled (${curSettings.echQueryDomain.ifBlank { "auto" }})")
             if (curSettings.enableAdBlock) CoreLogBuffer.info("ADBLOCK", "Domain rejection shield active")
-            if (curSettings.enableLanShare) CoreLogBuffer.info("LAN", "Mixed proxy listening on 0.0.0.0:${curSettings.effectiveLanPort}")
+            if (curSettings.enableKillSwitch) CoreLogBuffer.info("KILLSWITCH", "TUN blocking mode enabled")
+            if (curSettings.enableLanShare) CoreLogBuffer.info("LAN", "Authenticated mixed proxy on 0.0.0.0:${curSettings.effectiveLanPort}")
             if (curSettings.multiHopEnabled && curSettings.chainRelayConfigId.isNotBlank()) CoreLogBuffer.info("CHAIN", "Multi-Hop relay detour active")
 
             val overrideOptions = OverrideOptions().apply {
@@ -559,9 +586,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     /**
-     * Resolves the real exit server geolocation from the active sing-box outbound JSON
-     * (works reliably even though our own app bypasses the TUN via addDisallowedApplication).
-     * Delayed slightly on initial connect so it never competes with the TLS/REALITY handshake.
+     * Resolves the real exit IP, country, city, and ISP strictly through the active sing-box
+     * loopback mixed inbound (127.0.0.1:10811). Never falls back to direct device network.
      */
     private fun resolveExitGeoAsync(preferredTag: String?, initialDelayMs: Long = 350L) {
         val tagToResolve = preferredTag?.takeIf { it.isNotBlank() } ?: ""
@@ -574,32 +600,35 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 delay(initialDelayMs)
             }
             if (isStopping.get() || VpnStateHolder.telemetry.value.state != VpnConnectionState.CONNECTED) return@launch
-            val serverHost = extractOutboundServerHost(currentConfigJson, tagToResolve.ifBlank { null })
-                ?: VpnStateHolder.telemetry.value.activeServer
-            if (serverHost.isNotBlank()) {
-                val geo = runCatching { IpGeoResolver.resolveLocationForIp(serverHost) }.getOrNull()
-                if (geo != null && geo.countryCode.isNotBlank() && !isStopping.get()) {
-                    VpnStateHolder.setExitGeo(geo)
-                    CoreLogBuffer.ok("EXIT", "${geo.flagEmoji} ${geo.countryName} (${geo.countryCode}) • ${geo.ip.ifBlank { serverHost }}")
-                    val tel = VpnStateHolder.telemetry.value
-                    updateNotification(
-                        title = "${geo.flagEmoji} ${geo.countryName} • متصل",
-                        text = "↓ ${VpnStateHolder.formatRate(tel.downlinkBytesPerSec)}  •  ↑ ${VpnStateHolder.formatRate(tel.uplinkBytesPerSec)}",
-                        force = true
-                    )
-                    HivaVpnWidgetProvider.updateAll(applicationContext)
-                    return@launch
-                }
+            val tunnelGeo = runCatching { IpGeoResolver.getExitIpThroughTunnel() }.getOrNull()
+            if (tunnelGeo != null && tunnelGeo.ip.isNotBlank() && !isStopping.get()) {
+                VpnStateHolder.setExitGeo(tunnelGeo)
+                CoreLogBuffer.ok(
+                    "EXIT",
+                    "${tunnelGeo.flagEmoji} ${tunnelGeo.countryName} (${tunnelGeo.countryCode.ifBlank { "?" }}) • ${tunnelGeo.ip}"
+                )
+                val tel = VpnStateHolder.telemetry.value
+                updateNotification(
+                    title = "${tunnelGeo.flagEmoji} ${tunnelGeo.countryName} • متصل",
+                    text = "↓ ${VpnStateHolder.formatRate(tel.downlinkBytesPerSec)}  •  ↑ ${VpnStateHolder.formatRate(tel.uplinkBytesPerSec)}",
+                    force = true
+                )
+                HivaVpnWidgetProvider.updateAll(applicationContext)
+                return@launch
             }
-            delay(2500L)
+            // One delayed retry once the tunnel handshake fully settles
+            delay(3200L)
             if (isStopping.get() || VpnStateHolder.telemetry.value.state != VpnConnectionState.CONNECTED) return@launch
-            val fallbackHost = serverHost.ifBlank { VpnStateHolder.telemetry.value.activeServer }
-            if (fallbackHost.isNotBlank()) {
-                val retryGeo = runCatching { IpGeoResolver.resolveLocationForIp(fallbackHost) }.getOrNull()
-                if (retryGeo != null && retryGeo.countryCode.isNotBlank()) {
-                    VpnStateHolder.setExitGeo(retryGeo)
-                    HivaVpnWidgetProvider.updateAll(applicationContext)
-                }
+            val retryGeo = runCatching { IpGeoResolver.getExitIpThroughTunnel() }.getOrNull()
+            if (retryGeo != null && retryGeo.ip.isNotBlank() && !isStopping.get()) {
+                VpnStateHolder.setExitGeo(retryGeo)
+                CoreLogBuffer.ok(
+                    "EXIT",
+                    "${retryGeo.flagEmoji} ${retryGeo.countryName} (${retryGeo.countryCode.ifBlank { "?" }}) • ${retryGeo.ip}"
+                )
+                HivaVpnWidgetProvider.updateAll(applicationContext)
+            } else {
+                CoreLogBuffer.warn("EXIT", "Exit IP check through tunnel loopback timed out")
             }
         }
     }
@@ -843,6 +872,10 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val builder = Builder()
             .setSession("Hiva Config")
             .setMtu(mtu)
+
+        if (settings.enableKillSwitch) {
+            builder.setBlocking(true)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -1204,7 +1237,7 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                     }
                     val list = (if (filtered.isNotEmpty()) filtered else addrs.toList())
                         .mapNotNull { it.hostAddress?.substringBefore("%") }
-                        .filterNot { ip -> ip.startsWith("10.10.34.") || ip.startsWith("10.10.35.") }
+                        .filterNot { ip -> PingTester.isDnsSpoofed(ip) }
                     val joined = list.joinToString("\n")
                     if (joined.isBlank()) {
                         replyError(3)
@@ -1399,6 +1432,8 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         private const val EXTRA_IS_AUTO_MODE = "extra_is_auto_mode"
         private const val EXTRA_GROUP_SIZE = "extra_group_size"
         private const val EXTRA_ENGINE_LABEL = "extra_engine_label"
+        private const val KEY_WAS_CONNECTED = "was_connected"
+        private const val KEY_USER_STOPPED = "user_stopped"
 
         private val libboxInitialized = AtomicBoolean(false)
 
@@ -1469,6 +1504,33 @@ class HivaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 !context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
                     .getString(EXTRA_CONFIG_JSON, null)
                     .isNullOrBlank()
+            }.getOrDefault(false)
+        }
+
+        private fun markSessionActive(context: Context) {
+            runCatching {
+                context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_WAS_CONNECTED, true)
+                    .putBoolean(KEY_USER_STOPPED, false)
+                    .apply()
+            }
+        }
+
+        private fun markSessionStopped(context: Context, userStopped: Boolean) {
+            runCatching {
+                context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_WAS_CONNECTED, false)
+                    .putBoolean(KEY_USER_STOPPED, userStopped)
+                    .apply()
+            }
+        }
+
+        private fun wasSessionActive(context: Context): Boolean {
+            return runCatching {
+                val prefs = context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
+                prefs.getBoolean(KEY_WAS_CONNECTED, false) && !prefs.getBoolean(KEY_USER_STOPPED, true)
             }.getOrDefault(false)
         }
 

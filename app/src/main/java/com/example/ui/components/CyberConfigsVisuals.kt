@@ -93,6 +93,7 @@ fun ClusterHealthHeroCard(
     protocolSegments: List<ClusterProtocolSegment>,
     isExtracting: Boolean,
     isTesting: Boolean,
+    sourceCount: Int,
     onSmartSync: () -> Unit,
     onOpenExtractor: () -> Unit,
     modifier: Modifier = Modifier
@@ -340,11 +341,13 @@ fun ClusterHealthHeroCard(
                     }
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ScrambleNumberText(
+                        Text(
                             text = "${(animatedRatio * 100).toInt()}%",
                             color = AppleTextPrimary,
                             fontSize = 16.sp,
-                            fontWeight = FontWeight.Black
+                            fontWeight = FontWeight.Black,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
                         )
                         Text(
                             text = "سلامت",
@@ -439,7 +442,7 @@ fun ClusterHealthHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LuxuryButton(
-                    text = if (isExtracting) "در حال همگام‌سازی..." else "دریافت هوشمند از ۸ منبع",
+                    text = if (isExtracting) "در حال همگام‌سازی..." else "دریافت هوشمند از $sourceCount منبع",
                     onClick = onSmartSync,
                     icon = Icons.Rounded.CloudSync,
                     isLoading = isExtracting,
@@ -509,11 +512,13 @@ private fun ClusterKpiTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        ScrambleNumberText(
+        Text(
             text = value,
             color = accent,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.Black
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
         )
         Text(
             text = label,

@@ -129,7 +129,6 @@ fun ConfigCard(
     val edgeAccent = when {
         isVpnConnected -> AppleGreen
         isVpnConnecting -> AppleOrange
-        config.geminiStatus == GeminiStatus.SUPPORTED -> GeminiPurple
         config.isAlive -> statusColor
         config.pingStatus == PingStatus.DEAD ||
             config.pingStatus == PingStatus.TIMEOUT ||
@@ -137,7 +136,7 @@ fun ConfigCard(
         else -> protocolAccent.copy(alpha = 0.65f)
     }
 
-    val showHudCorners = isVpnConnected || isVpnConnecting || config.isAlive || config.geminiStatus == GeminiStatus.SUPPORTED
+    val showHudCorners = isVpnConnected || isVpnConnecting || config.isAlive
 
     val samples = historyMap[config.id].orEmpty().ifEmpty {
         if (config.isAlive && config.pingMs > 0) listOf(config.pingMs) else emptyList()
@@ -191,7 +190,6 @@ fun ConfigCard(
                 color = when {
                     isVpnConnected -> AppleGreen.copy(alpha = 0.70f)
                     isVpnConnecting -> AppleOrange.copy(alpha = 0.62f)
-                    config.geminiStatus == GeminiStatus.SUPPORTED -> GeminiPurple.copy(alpha = 0.45f)
                     config.isAlive -> statusColor.copy(alpha = 0.28f)
                     else -> Color.White.copy(alpha = 0.08f)
                 },
@@ -381,11 +379,13 @@ fun ConfigCard(
                                 Spacer(modifier = Modifier.width(5.dp))
                                 SignalStrengthBars(bars = config.signalBars, activeColor = statusColor)
                                 Spacer(modifier = Modifier.width(5.dp))
-                                ScrambleNumberText(
+                                Text(
                                     text = "${config.pingMs}ms",
                                     color = statusColor,
                                     fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Black
+                                    fontWeight = FontWeight.Black,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -460,10 +460,7 @@ fun ConfigCard(
                 }
             }
 
-            if (config.geminiStatus == GeminiStatus.SUPPORTED) {
-                Spacer(modifier = Modifier.height(7.dp))
-                GeminiVerifiedBadge(latencyMs = config.geminiLatencyMs)
-            } else if (config.geminiStatus == GeminiStatus.TESTING) {
+            if (config.geminiStatus == GeminiStatus.TESTING) {
                 Spacer(modifier = Modifier.height(7.dp))
                 Row(
                     modifier = Modifier
@@ -699,49 +696,6 @@ private fun SignalStrengthBars(bars: Int, activeColor: Color) {
                     .height(barHeight)
                     .clip(RoundedCornerShape(1.5.dp))
                     .background(if (index < bars) activeColor else Color.White.copy(alpha = 0.16f))
-            )
-        }
-    }
-}
-
-@Composable
-private fun GeminiVerifiedBadge(latencyMs: Long) {
-    val infiniteTransition = rememberInfiniteTransition(label = "iosGeminiBadge")
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.30f,
-        targetValue = 0.68f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "iosGeminiGlow"
-    )
-
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(GeminiGradientStart.copy(alpha = 0.22f), GeminiGradientEnd.copy(alpha = 0.18f))
-                )
-            )
-            .border(0.7.dp, GeminiPurple.copy(alpha = glowAlpha), CircleShape)
-            .padding(horizontal = 9.dp, vertical = 3.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "Gemini Verified",
-                tint = GeminiPurple,
-                modifier = Modifier.size(12.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = if (latencyMs > 0) "GEMINI READY • ${latencyMs}ms" else "GEMINI COMPATIBLE",
-                color = AppleTextPrimary,
-                fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
             )
         }
     }

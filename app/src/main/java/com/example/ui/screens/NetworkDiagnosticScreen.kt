@@ -73,8 +73,6 @@ import com.example.ui.components.JitterProbeSummary
 import com.example.ui.components.LuxuryButton
 import com.example.ui.components.LuxuryOutlinedButton
 import com.example.ui.components.MatrixGlyphRainBackdrop
-import com.example.ui.components.ScrambleNumberText
-import com.example.ui.components.ScrambleText
 import com.example.ui.components.SocThreatSonarRadar
 import com.example.ui.components.SparklineServerPoint
 import com.example.ui.components.drawHudCorners
@@ -130,6 +128,7 @@ fun NetworkDiagnosticScreen(
     var customTestType by remember { mutableStateOf("TCP") }
     var jitterSummary by remember { mutableStateOf<JitterProbeSummary?>(null) }
 
+    var probeSampleCount by remember { mutableStateOf(10) }
     var isDnsRacing by remember { mutableStateOf(false) }
     var dnsRaceTargets by remember {
         mutableStateOf(
@@ -137,8 +136,7 @@ fun NetworkDiagnosticScreen(
                 DnsRaceTarget("Cloudflare", "1.1.1.1", AppleOrange),
                 DnsRaceTarget("Google", "8.8.8.8", AppleTeal),
                 DnsRaceTarget("Quad9", "9.9.9.9", AppleGreen),
-                DnsRaceTarget("OpenDNS", "208.67.222.222", Color(0xFF64A8FF)),
-                DnsRaceTarget("Gemini AI", "generativelanguage.googleapis.com", GeminiPurple)
+                DnsRaceTarget("OpenDNS", "208.67.222.222", Color(0xFF64A8FF))
             )
         )
     }
@@ -194,14 +192,15 @@ fun NetworkDiagnosticScreen(
         jitterSummary = null
         customHostLocation = null
         scope.launch {
+            val totalSamples = probeSampleCount.coerceAtLeast(10)
             val samples = mutableListOf<Long>()
-            for (i in 0 until 3) {
+            for (i in 0 until totalSamples) {
                 val res = PingTester.testTcpPing(host, port, timeoutMs = 2200)
                 samples.add(if (res.isAlive && res.latencyMs > 0) res.latencyMs else -1L)
-                if (i < 2) delay(160L)
+                if (i < totalSamples - 1) delay(120L)
             }
             val valid = samples.filter { it > 0 }
-            val loss = (((3 - valid.size).toFloat() / 3f) * 100f).toInt()
+            val loss = (((totalSamples - valid.size).toFloat() / totalSamples.toFloat()) * 100f).toInt()
             val avg = if (valid.isNotEmpty()) valid.average().toLong() else -1L
             val min = valid.minOrNull() ?: -1L
             val max = valid.maxOrNull() ?: -1L
@@ -265,7 +264,7 @@ fun NetworkDiagnosticScreen(
                             letterSpacing = (-0.6).sp
                         )
                         Text(
-                            text = "رادار زنده، مسابقه DNS و تحلیل Jitter واقعی",
+                            text = "رادار سرورها، تأخیر سرویس‌ها و تحلیل Jitter واقعی",
                             color = AppleTextSecondary,
                             fontSize = 12.sp
                         )
@@ -424,12 +423,13 @@ fun NetworkDiagnosticScreen(
                                             fontWeight = FontWeight.Medium
                                         )
                                     }
-                                    ScrambleNumberText(
+                                    Text(
                                         text = "$geminiCount سرور",
                                         color = GeminiPurple,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Default
+                                        fontFamily = FontFamily.Default,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -593,9 +593,54 @@ fun NetworkDiagnosticScreen(
                                 )
                             }
 
-                            // 3-Sample Jitter & Packet Loss Trigger
+                            // Configurable sample count for Jitter & Connection Failure Rate (min 10)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "تعداد نمونه:",
+                                    color = AppleTextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                listOf(10, 20, 30).forEach { count ->
+                                    val selected = probeSampleCount == count
+                                    Surface(
+                                        onClick = {
+                                            haptics.tick()
+                                            probeSampleCount = count
+                                        },
+                                        shape = CircleShape,
+                                        color = if (selected) AppleTeal.copy(alpha = 0.22f) else paletteColors.surfaceElevated,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .border(
+                                                width = if (selected) 1.dp else 0.5.dp,
+                                                color = if (selected) AppleTeal else Color.White.copy(alpha = 0.08f),
+                                                shape = CircleShape
+                                            )
+                                    ) {
+                                        Text(
+                                            text = "$count",
+                                            color = if (selected) AppleTeal else AppleTextPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Configurable Jitter & Connection Failure Rate Trigger
                             LuxuryOutlinedButton(
-                                text = if (isCustomTesting && customTestType == "Jitter") "در حال ارسال ۳ پالس..." else "تست Jitter و Packet Loss (۳ پالس)",
+                                text = if (isCustomTesting && customTestType == "Jitter") {
+                                    "در حال ارسال $probeSampleCount پالس..."
+                                } else {
+                                    "تست Jitter و نرخ خطای اتصال ($probeSampleCount پالس)"
+                                },
                                 onClick = { runJitterProbe() },
                                 icon = Icons.Rounded.GraphicEq,
                                 enabled = !isCustomTesting && testHost.isNotBlank(),
@@ -647,11 +692,13 @@ fun NetworkDiagnosticScreen(
                                         }
 
                                         if (isAlive) {
-                                            ScrambleNumberText(
+                                            Text(
                                                 text = "${res.latencyMs} ms",
                                                 color = AppleGreen,
                                                 fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
+                                                maxLines = 1
                                             )
                                         }
                                     }
@@ -817,11 +864,14 @@ private fun NetworkStatusHeroCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                ScrambleText(
+                                Text(
                                     text = myIpInfo.ip,
                                     color = paletteColors.accent,
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -928,11 +978,13 @@ private fun AppleQualityCell(
             .padding(horizontal = 4.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        ScrambleNumberText(
+        Text(
             text = count,
             color = color,
             fontSize = 17.sp,
-            fontWeight = FontWeight.Black
+            fontWeight = FontWeight.Black,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(

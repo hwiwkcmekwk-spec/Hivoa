@@ -71,6 +71,7 @@ import com.example.ui.theme.AppleTextPrimary
 import com.example.ui.theme.AppleTextSecondary
 import com.example.ui.theme.AppleTextTertiary
 import com.example.ui.theme.HivaTheme
+import com.example.vpn.TunnelHealthStatus
 import com.example.vpn.VpnConnectionState
 import com.example.vpn.VpnStateHolder
 import com.example.vpn.VpnTelemetry
@@ -146,7 +147,12 @@ fun VpnControlCard(
     )
 
     val statusTitle = when (state) {
-        VpnConnectionState.CONNECTED -> "متصل و ایمن"
+        VpnConnectionState.CONNECTED -> when (telemetry.healthStatus) {
+            TunnelHealthStatus.VERIFIED -> "متصل — تأییدشده"
+            TunnelHealthStatus.DEGRADED -> "متصل — ناپایدار"
+            TunnelHealthStatus.NO_INTERNET -> "متصل — بدون اینترنت"
+            TunnelHealthStatus.VERIFYING, TunnelHealthStatus.IDLE -> "متصل — در حال بررسی..."
+        }
         VpnConnectionState.CONNECTING -> "در حال برقراری تونل..."
         VpnConnectionState.DISCONNECTING -> "در حال قطع اتصال..."
         VpnConnectionState.ERROR -> "خطا در اتصال"
